@@ -1,5 +1,6 @@
 package com.lostf1sh.pixelplayeross.ui.glass
 
+import com.lostf1sh.pixelplayeross.presentation.components.queuePreviewFixture
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
@@ -562,6 +563,7 @@ class B76ColorRenderTest {
                 Box(Modifier.fillMaxSize()) {
                     B42Pages.Player(cover, bottomRoom = QueuePeekHeight + QueuePeekBottomGap)
                     QueueSurface(
+                        nextQueueItem = queuePreviewFixture(sampleSongs, 0),
                         composed = true,
                         visible = true,
                         playerViewModel = playerViewModel,

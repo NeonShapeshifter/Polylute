@@ -1,0 +1,1 @@
+Much smoother on big libraries: hidden screens no longer redraw, queues and shuffle load off the main thread, and search ranks results across title, artist, album and folder. Simpler lyrics modes, fixed dedicated-mode wake handoff, lower memory use.

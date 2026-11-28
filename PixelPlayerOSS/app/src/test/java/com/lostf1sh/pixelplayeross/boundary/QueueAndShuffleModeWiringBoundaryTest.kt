@@ -141,13 +141,14 @@ class QueueAndShuffleModeWiringBoundaryTest {
     }
 
     @Test
-    fun `skips are held from the first line of the load, and every exit ends the hold`() {
+    fun `a replacement preserves the active queue's hold until its first block is ready`() {
         val load = block(vm, "    private suspend fun internalPlaySongs(", "    private suspend fun buildResolvedPlaybackMediaItem")
         val begin = load.indexOf("loadHold.begin()")
         assertThat(begin).isAtLeast(0)
-        // Before anything that can take time or fail.
         assertThat(begin).isLessThan(load.indexOf("buildResolvedPlaybackMediaItem(effectiveStartSong)"))
-        assertThat(load).contains("loadHold.end(loadToken)\n            throw failure")
+        assertThat(load).contains("if (stagedQueue == null && mediaController != null) loadHold.begin()")
+        assertThat(load).contains("earlyLoadToken?.let(loadHold::end)\n            throw failure")
+        assertThat(load).contains("earlyLoadToken?.takeIf(loadHold::isCurrent) ?: loadHold.begin()")
         assertThat(load).contains("} else {\n                loadHold.end(loadToken)")
     }
 

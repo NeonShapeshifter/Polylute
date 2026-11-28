@@ -279,6 +279,18 @@ class QueueLoadStagesTest {
         assertThat(hold.isLoading).isFalse()
     }
 
+    @Test
+    fun `the rest still attaches when a skip has already timed out`() = runBlocking<Unit> {
+        val load = QueueLoadHarness(size = 100, start = 15)
+        load.putFirstSongs()
+        load.clock = QueueLoadSkipHold.MAX_LOAD_MS + 1
+
+        assertThat(load.hold.hold(+1, hasNeighbour = false)).isFalse()
+        assertThat(load.loadRest()).isTrue()
+        assertThat(load.finalIds()).containsExactlyElementsIn(load.baseIds).inOrder()
+        assertThat(load.hold.isCurrent(load.token)).isFalse()
+    }
+
     // ---- shuffle on --------------------------------------------------------------------------------
 
     @Test

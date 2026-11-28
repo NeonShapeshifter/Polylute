@@ -1900,6 +1900,20 @@ class LyricsRepositoryImpl @Inject constructor(
         lyricsCache.evictAll()
     }
 
+    @Suppress("DEPRECATION")
+    override fun trimMemory(level: Int) {
+        if (
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            lyricsCache.evictAll()
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun cacheSizeForTest(): Int = lyricsCache.size()
+
     private fun generateCacheKey(songId: String): String = songId
 
     private fun cleanTitleSmart(title: String): String {

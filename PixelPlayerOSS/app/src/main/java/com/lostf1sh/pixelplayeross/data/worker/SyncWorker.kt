@@ -1584,7 +1584,8 @@ constructor(
         @Volatile
         internal var fileScannerFactory: (Context) -> com.lostf1sh.pixelplayeross.data.library.LibraryFileScanner =
             { context -> com.lostf1sh.pixelplayeross.data.library.LibraryFileScanner(context) }
-        private const val MAX_PLAYBACK_DEFERRALS = 5
+        internal const val MAX_PLAYBACK_DEFERRALS = 5
+        internal const val TAG_AUTOMATIC_DEFERRABLE = "sync_automatic_deferrable"
 
         /** How often (in items) a counted step reports. */
         private const val PROGRESS_STEP = 50
@@ -1620,6 +1621,7 @@ constructor(
 
         fun startUpSyncWork(deepScan: Boolean = false) =
                 OneTimeWorkRequestBuilder<SyncWorker>()
+                        .addTag(TAG_AUTOMATIC_DEFERRABLE)
                         .setInputData(
                                 workDataOf(
                                         INPUT_FORCE_METADATA to deepScan,
@@ -1635,6 +1637,11 @@ constructor(
             requestedByListener: Boolean = false
         ) =
                 OneTimeWorkRequestBuilder<SyncWorker>()
+                        .apply {
+                            if (!requestedByListener) {
+                                addTag(TAG_AUTOMATIC_DEFERRABLE)
+                            }
+                        }
                         .setInputData(
                                 workDataOf(
                                         INPUT_SYNC_MODE to SyncMode.INCREMENTAL.name,

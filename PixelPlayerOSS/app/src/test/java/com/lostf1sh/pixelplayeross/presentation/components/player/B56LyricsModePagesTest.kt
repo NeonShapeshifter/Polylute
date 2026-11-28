@@ -91,6 +91,7 @@ class B56LyricsModePagesTest {
     )
 
     private var mode by mutableStateOf(com.lostf1sh.pixelplayeross.data.preferences.LyricsMode.OVER_COVER)
+    private var hasLyricsPage by mutableStateOf(true)
     private var sheet by mutableStateOf(PlayerSheetState.EXPANDED)
     private var index by mutableStateOf(1)
 
@@ -176,7 +177,10 @@ class B56LyricsModePagesTest {
                     // the stretch effect at the end of a scroller takes what the scroller cannot use, so nothing reaches the pager around it; with
                     // the effect off (the app turns it off inside some pages, and a device can) what is left over is what the pager would get
                     LocalOverscrollFactory provides (if (overscroll) LocalOverscrollFactory.current else null),
-                ) { FullPlayerScreen(uiState(), recording, slots, mountModalInputBridge = false) }
+                ) {
+                    val pages = rememberPlayerPagesState(lyricsPage = hasLyricsPage)
+                    FullPlayerScreen(uiState(), recording, slots, mountModalInputBridge = false, pagesOverride = pages)
+                }
             }
         }
         compose.waitForIdle()
@@ -279,13 +283,14 @@ class B56LyricsModePagesTest {
         })
     }
 
-    private fun showIn(lyricsMode: com.lostf1sh.pixelplayeross.data.preferences.LyricsMode, startAt: Int = 1, overscroll: Boolean = true) {
-        mode = lyricsMode
+    private fun showIn(lyricsPagePresent: Boolean, startAt: Int = 1, overscroll: Boolean = true) {
+        mode = com.lostf1sh.pixelplayeross.data.preferences.LyricsMode.FULL_PAGE
+        hasLyricsPage = lyricsPagePresent
         show(startAt = startAt, overscroll = overscroll)
     }
 
-    private val threePages = com.lostf1sh.pixelplayeross.data.preferences.LyricsMode.OFF
-    private val fourPages = com.lostf1sh.pixelplayeross.data.preferences.LyricsMode.FULL_PAGE
+    private val threePages = false
+    private val fourPages = true
 
     @Test
     fun with_the_lyrics_off_the_player_is_menu_player_details_and_opens_on_player() {
@@ -315,7 +320,7 @@ class B56LyricsModePagesTest {
         assertThat(page()).isEqualTo(PlayerPage.DETAILS)
     }
 
-    private fun coverSwipeChangesTheSongAndNotThePage(m: com.lostf1sh.pixelplayeross.data.preferences.LyricsMode) {
+    private fun coverSwipeChangesTheSongAndNotThePage(m: Boolean) {
         showIn(m, startAt = 1)
         swipeCover(coverBounds.center, dxPx = -450f)
         assertThat(calls).containsExactly("playFrom:2")
@@ -326,7 +331,7 @@ class B56LyricsModePagesTest {
 
     @Test fun with_four_pages_a_swipe_on_the_cover_changes_the_song_and_not_the_page() = coverSwipeChangesTheSongAndNotThePage(fourPages)
 
-    private fun coverSwipeAtTheEndsDoesNotTurnThePage(m: com.lostf1sh.pixelplayeross.data.preferences.LyricsMode) {
+    private fun coverSwipeAtTheEndsDoesNotTurnThePage(m: Boolean) {
         showIn(m, startAt = 0)
         swipeCover(coverBounds.center, dxPx = 800f)
         assertThat(signal.page).isEqualTo(PlayerPage.PLAYER)
@@ -353,7 +358,7 @@ class B56LyricsModePagesTest {
         assertThat(calls.filter { it.startsWith("playFrom") }).isEmpty()
     }
 
-    private fun swipeElsewhereChangesThePageAndNeverTheSong(m: com.lostf1sh.pixelplayeross.data.preferences.LyricsMode) {
+    private fun swipeElsewhereChangesThePageAndNeverTheSong(m: Boolean) {
         showIn(m)
         swipeLeftAt(titleSpot())
         assertThat(page()).isNotEqualTo(PlayerPage.PLAYER)

@@ -1261,7 +1261,9 @@ class MusicService : MediaLibraryService() {
                 reason, timeline.windowCount, SystemClock.elapsedRealtime() - lastTransitionLoggedAtMs,
             )
             requestWidgetFullUpdate(force = true)
-            schedulePlaybackSnapshotPersist(immediate = timeline.isEmpty)
+            if (timeline.isEmpty || reason != Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) {
+                schedulePlaybackSnapshotPersist(immediate = timeline.isEmpty)
+            }
             val player = engine.masterPlayer
             val nextIndex = player.nextMediaItemIndex
             if (nextIndex != androidx.media3.common.C.INDEX_UNSET) {
@@ -1644,30 +1646,36 @@ class MusicService : MediaLibraryService() {
         // Always paused after a restore (AUD-125).
         val shouldRestorePlaying = RestorePlaybackPolicy.playWhenReadyAfterRestore(snapshot, allowBackgroundPlayback)
 
-        val restoredItems = ArrayList<MediaItem>(snapshot.items.size)
-        val keptIndices = ArrayList<Int>(snapshot.items.size)
-        snapshot.items.forEachIndexed { index, item ->
-            if (!com.lostf1sh.pixelplayeross.utils.LocalArtworkUri.isLikelyLocalMedia(item.uri)) return@forEachIndexed
-            buildMediaItemFromSnapshot(item)?.let {
-                restoredItems.add(it)
-                keptIndices.add(index)
+        val (restoredItems, restoredKeptIndices, resolvedIndex) = withContext(Dispatchers.Default) {
+            val items = ArrayList<MediaItem>(snapshot.items.size)
+            val keptIndices = ArrayList<Int>(snapshot.items.size)
+            snapshot.items.forEachIndexed { index, item ->
+                if (!com.lostf1sh.pixelplayeross.utils.LocalArtworkUri.isLikelyLocalMedia(item.uri)) return@forEachIndexed
+                buildMediaItemFromSnapshot(item)?.let {
+                    items.add(it)
+                    keptIndices.add(index)
+                }
             }
+            if (items.isEmpty()) {
+                return@withContext Triple(items, keptIndices, 0)
+            }
+
+            // The saved index points into the unfiltered list; carry it across the filter by position
+            // (AUD-044). Only an index outside the saved list falls back to the media id.
+            val index = when {
+                snapshot.currentIndex in snapshot.items.indices ->
+                    QueueIndexMapping.remap(keptIndices, snapshot.currentIndex)
+                !snapshot.currentMediaId.isNullOrBlank() -> {
+                    items.indexOfFirst { it.mediaId == snapshot.currentMediaId }
+                        .takeIf { it >= 0 } ?: 0
+                }
+                else -> 0
+            }
+            Triple(items, keptIndices, index)
         }
         if (restoredItems.isEmpty()) {
             userPreferencesRepository.setPlaybackQueueSnapshot(null)
             return "no_playable_items"
-        }
-
-        // The saved index points into the unfiltered list; carry it across the filter by position
-        // (AUD-044). Only an index outside the saved list falls back to the media id.
-        val resolvedIndex = when {
-            snapshot.currentIndex in snapshot.items.indices ->
-                QueueIndexMapping.remap(keptIndices, snapshot.currentIndex)
-            !snapshot.currentMediaId.isNullOrBlank() -> {
-                restoredItems.indexOfFirst { it.mediaId == snapshot.currentMediaId }
-                    .takeIf { it >= 0 } ?: 0
-            }
-            else -> 0
         }
 
         // F-09: only what can still be played comes back. A queue whose files were deleted from storage
@@ -1748,7 +1756,7 @@ class MusicService : MediaLibraryService() {
                     val restoredOrder = ShuffleOrderPersistence.orderToRestore(
                         saved = snapshot.shuffleOrder,
                         savedCount = snapshot.items.size,
-                        keptByLocalFilter = keptIndices,
+                        keptByLocalFilter = restoredKeptIndices,
                         afterLocalFilterCount = restoredItems.size,
                         keptByProbe = selection.keptPositions,
                         restoredCount = playableItems.size,

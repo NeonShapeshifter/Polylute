@@ -9,6 +9,8 @@ internal class AxisObservationTracker {
     private var representativeItemSizeSampleCount = 0
     private val observedStridesPx = mutableMapOf<Int, Float>()
     private val observedItemSizesPx = mutableMapOf<Int, Float>()
+    private var fenwickStrideSum = DoubleArray(0)
+    private var fenwickObservedCount = IntArray(0)
 
     fun resetIfNeeded(totalItemsCount: Int, spacingPx: Int) {
         if (trackedTotalItemsCount == totalItemsCount && trackedSpacingPx == spacingPx) {
@@ -23,6 +25,25 @@ internal class AxisObservationTracker {
         representativeItemSizeSampleCount = 0
         observedStridesPx.clear()
         observedItemSizesPx.clear()
+        fenwickStrideSum = DoubleArray(0)
+        fenwickObservedCount = IntArray(0)
+    }
+
+    private fun ensureFenwickCapacity(minSize: Int) {
+        if (fenwickStrideSum.size >= minSize) return
+        val newSize = maxOf(minSize, maxOf(64, fenwickStrideSum.size * 2))
+        val newSum = DoubleArray(newSize)
+        val newCount = IntArray(newSize)
+        observedStridesPx.forEach { (idx, value) ->
+            var i = idx + 1
+            while (i < newSize) {
+                newSum[i] += value.toDouble()
+                newCount[i] += 1
+                i += i and -i
+            }
+        }
+        fenwickStrideSum = newSum
+        fenwickObservedCount = newCount
     }
 
     fun observeRepresentativeSample(
@@ -64,7 +85,22 @@ internal class AxisObservationTracker {
     }
 
     fun observeStride(index: Int, stridePx: Float) {
-        observedStridesPx[index] = stridePx.coerceAtLeast(1f)
+        if (index < 0) return
+        val normalized = stridePx.coerceAtLeast(1f)
+        val previous = observedStridesPx.put(index, normalized)
+        val capacityNeeded = (if (trackedTotalItemsCount > index) trackedTotalItemsCount else index + 1) + 1
+        if (fenwickStrideSum.size < capacityNeeded) {
+            ensureFenwickCapacity(capacityNeeded)
+        } else {
+            val deltaSum = normalized.toDouble() - (previous?.toDouble() ?: 0.0)
+            val deltaCount = if (previous == null) 1 else 0
+            var i = index + 1
+            while (i < fenwickStrideSum.size) {
+                fenwickStrideSum[i] += deltaSum
+                fenwickObservedCount[i] += deltaCount
+                i += i and -i
+            }
+        }
     }
 
     fun representativeStridePx(fallbackStridePx: Float): Float {
@@ -85,14 +121,20 @@ internal class AxisObservationTracker {
 
     fun distanceBeforeIndex(index: Int, representativeStridePx: Float): Float {
         if (index <= 0) return 0f
-
-        var correctionPx = 0f
-        observedStridesPx.forEach { (observedIndex, observedStridePx) ->
-            if (observedIndex < index) {
-                correctionPx += observedStridePx - representativeStridePx
-            }
+        if (observedStridesPx.isEmpty() || fenwickStrideSum.isEmpty()) {
+            return (index * representativeStridePx).coerceAtLeast(0f)
         }
 
+        val limit = index.coerceAtMost(fenwickStrideSum.size - 1)
+        var sumObserved = 0.0
+        var countObserved = 0
+        var i = limit
+        while (i > 0) {
+            sumObserved += fenwickStrideSum[i]
+            countObserved += fenwickObservedCount[i]
+            i -= i and -i
+        }
+        val correctionPx = (sumObserved - countObserved * representativeStridePx.toDouble()).toFloat()
         return ((index * representativeStridePx) + correctionPx).coerceAtLeast(0f)
     }
 

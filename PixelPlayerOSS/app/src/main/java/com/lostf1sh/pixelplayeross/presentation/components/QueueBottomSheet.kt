@@ -248,7 +248,14 @@ fun QueueBottomSheet(
     onOpenFolded: () -> Unit = {},
     tonalElevation: Dp = 10.dp,
     shape: RoundedCornerShape = RoundedCornerShape(topStart = DapRadius.SheetTop, topEnd = DapRadius.SheetTop),
+    deferListWhileHidden: Boolean = false,
 ) {
+    var hasBeenVisible by remember { mutableStateOf(isVisible) }
+    if (isVisible && !hasBeenVisible) {
+        hasBeenVisible = true
+    }
+    val shouldMountQueueList = !deferListWhileHidden || hasBeenVisible
+
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var showTimerOptions by rememberSaveable { mutableStateOf(false) }
@@ -271,8 +278,10 @@ fun QueueBottomSheet(
         isFabExpanded = false
     }
 
-    val currentSongIndex = remember(queue, currentSongId, currentMediaItemIndex) {
-        if (currentMediaItemIndex in queue.indices && queue[currentMediaItemIndex].id == currentSongId) {
+    val currentSongIndex = remember(shouldMountQueueList, queue, currentSongId, currentMediaItemIndex) {
+        if (!shouldMountQueueList) {
+            -1
+        } else if (currentMediaItemIndex in queue.indices && queue[currentMediaItemIndex].id == currentSongId) {
             currentMediaItemIndex
         } else {
             queue.indexOfFirst { it.id == currentSongId }
@@ -396,7 +405,8 @@ fun QueueBottomSheet(
         nextStableQueueItemKey = nextKey
     }
 
-    LaunchedEffect(displaySongsSignature, queueIndexOffset) {
+    LaunchedEffect(shouldMountQueueList, displaySongsSignature, queueIndexOffset) {
+        if (!shouldMountQueueList) return@LaunchedEffect
         val expectedIds = pendingReorderExpectedIds
 
         if (expectedIds != null) {
@@ -484,7 +494,8 @@ fun QueueBottomSheet(
 
     var isFirstScrollByCurrentSongId by remember(currentSongId) { mutableStateOf(true) }
 
-    LaunchedEffect(currentSongId) {
+    LaunchedEffect(shouldMountQueueList, currentSongId) {
+        if (!shouldMountQueueList) return@LaunchedEffect
         if (!isReordering && !reorderHandleInUse && currentSongDisplayIndex >= 0 && currentSongDisplayIndex < displaySongCount) {
             val firstVisible = listState.firstVisibleItemIndex
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -741,7 +752,13 @@ fun QueueBottomSheet(
                         .then(directSheetDragModifier)
                 )
 
-                if (displaySongCount == 0) {
+                if (!shouldMountQueueList) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                } else if (displaySongCount == 0) {
                     Box(
                         modifier         = Modifier
                             .fillMaxWidth()

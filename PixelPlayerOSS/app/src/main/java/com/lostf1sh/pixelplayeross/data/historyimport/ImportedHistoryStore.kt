@@ -1,6 +1,8 @@
 package com.lostf1sh.pixelplayeross.data.historyimport
 
+import android.content.ComponentCallbacks2
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.google.gson.stream.JsonReader
@@ -623,6 +625,24 @@ class ImportedHistoryStore @Inject constructor(
         }
         r.endObject()
         return RawTrack(artistRaw, artists, title, album, dur)
+    }
+
+    @Suppress("DEPRECATION")
+    fun trimMemory(level: Int) {
+        if (
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            synchronized(ioLock) {
+                invalidateCacheLocked()
+            }
+        }
+    }
+
+    @VisibleForTesting
+    internal fun hasCachedSnapshotForTest(): Boolean = synchronized(ioLock) {
+        cachedRaw != null || cachedStatsCatalog != null || cachedStatsInput != null
     }
 
     private fun invalidateCacheLocked() {

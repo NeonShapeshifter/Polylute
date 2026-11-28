@@ -19,12 +19,14 @@ import com.lostf1sh.pixelplayeross.data.database.AlbumArtThemeEntity
 import com.lostf1sh.pixelplayeross.data.database.StoredColorSchemeValues
 import com.lostf1sh.pixelplayeross.data.database.toComposeColor
 import com.lostf1sh.pixelplayeross.utils.LocalArtworkUri
+import com.lostf1sh.pixelplayeross.utils.SingleFlight
 import com.lostf1sh.pixelplayeross.utils.traceAsyncSection
 import com.lostf1sh.pixelplayeross.ui.theme.clearExtractedColorCache
 import com.lostf1sh.pixelplayeross.ui.theme.extractSeedColor
 import com.lostf1sh.pixelplayeross.ui.theme.generateColorSchemeFromSeed
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -70,7 +72,11 @@ class ColorSchemeProcessor @Inject constructor(
      * run their own extraction for the same cover; now they share one. It runs in its own scope, so a caller that leaves (a fast skip) stops
      * waiting and the palette is still cached for whoever asked.
      */
-    private val extractionFlight = SingleFlight<String, ColorSchemePair?>(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+    private val extractionFlight = SingleFlight<String, ColorSchemePair?>(
+        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        cancelWhenUnused = true,
+    )
+    private val paletteComputation = Dispatchers.Default.limitedParallelism(1)
     private val processingMutex = Mutex()
     private val inProgressUris = mutableSetOf<String>()
 
@@ -99,16 +105,8 @@ class ColorSchemeProcessor @Inject constructor(
         forceRefresh: Boolean = false
     ): ColorSchemePair? = traceAsyncSection("ColorSchemeProcessor.getOrGenerate") {
         val resolvedAccuracyLevel = AlbumArtColorAccuracy.clamp(colorAccuracyLevel)
-        if (!forceRefresh) {
-            loadCachedColorScheme(
-                albumArtUri = albumArtUri,
-                paletteStyle = paletteStyle,
-                colorAccuracyLevel = resolvedAccuracyLevel
-            )?.let { schemePair ->
-                return@traceAsyncSection schemePair
-            }
-        }
-
+        val key = buildCacheKey(albumArtUri, paletteStyle, resolvedAccuracyLevel)
+        if (!forceRefresh) memoryCache.get(key)?.let { return@traceAsyncSection it }
         val generate: suspend () -> ColorSchemePair? = {
             generateAndCacheColorScheme(
                 albumArtUri = albumArtUri,
@@ -117,9 +115,10 @@ class ColorSchemeProcessor @Inject constructor(
                 forceRefresh = forceRefresh
             )
         }
-        // A forced refresh is somebody asking for new work; everything else for the same cover shares one.
         if (forceRefresh) generate()
-        else extractionFlight.run(buildCacheKey(albumArtUri, paletteStyle, resolvedAccuracyLevel), generate)
+        else extractionFlight.run(key) {
+            loadCachedColorScheme(albumArtUri, paletteStyle, resolvedAccuracyLevel) ?: generate()
+        }
     }
 
     suspend fun getPreviewColorScheme(
@@ -179,6 +178,8 @@ class ColorSchemeProcessor @Inject constructor(
             }
 
             schemePair
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             null
         } finally {
@@ -196,18 +197,18 @@ class ColorSchemeProcessor @Inject constructor(
         val bitmap = withContext(Dispatchers.IO) {
             loadBitmapForColorExtraction(albumArtUri, forceRefresh)
         } ?: return null
-        return withContext(Dispatchers.Default) {
-            val seed = extractSeedColor(
-                bitmap = bitmap,
-                config = com.lostf1sh.pixelplayeross.ui.theme.ColorExtractionConfig(
-                    accuracyLevel = colorAccuracyLevel
+        try {
+            return withContext(paletteComputation) {
+                val seed = extractSeedColor(
+                    bitmap = bitmap,
+                    config = com.lostf1sh.pixelplayeross.ui.theme.ColorExtractionConfig(
+                        accuracyLevel = colorAccuracyLevel
+                    )
                 )
-            )
+                generateColorSchemeFromSeed(seedColor = seed, paletteStyle = paletteStyle)
+            }
+        } finally {
             bitmap.recycle()
-            generateColorSchemeFromSeed(
-                seedColor = seed,
-                paletteStyle = paletteStyle
-            )
         }
     }
 
@@ -239,6 +240,8 @@ class ColorSchemeProcessor @Inject constructor(
                     drawable.draw(canvas)
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             null
         }
@@ -425,7 +428,7 @@ class ColorSchemeProcessor @Inject constructor(
     }
 
     private fun Color.toHexString(): String {
-        return String.format("#%08X", toArgb())
+        return "#" + toArgb().toHexString(HexFormat.UpperCase)
     }
 
     private fun buildCacheKey(
@@ -459,16 +462,13 @@ class ColorSchemeProcessor @Inject constructor(
 
         memoryCache.get(cacheKey)?.let { return it }
 
-        val cachedEntity = withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             albumArtThemeDao.getThemeByUriAndStyle(
                 albumArtUri,
                 paletteStyleCacheKey(paletteStyle, colorAccuracyLevel)
-            )
-        }
-        if (cachedEntity == null) return null
-
-        return mapEntityToColorSchemePair(cachedEntity).also { schemePair ->
-            memoryCache.put(cacheKey, schemePair)
+            )?.let { cachedEntity ->
+                mapEntityToColorSchemePair(cachedEntity).also { memoryCache.put(cacheKey, it) }
+            }
         }
     }
 

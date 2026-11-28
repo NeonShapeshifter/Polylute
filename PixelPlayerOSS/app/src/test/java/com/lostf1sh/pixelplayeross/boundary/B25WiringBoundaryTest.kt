@@ -173,6 +173,10 @@ class B25WiringBoundaryTest {
         assertThat(host).contains("cover?.covered = WakeCycleCover.covers(machine.state, songPresent())")
         val sync = body(host, "fun sync()")
         assertThat(sync).contains("publishCover()")
+        val screenOff = host.substringAfter("Intent.ACTION_SCREEN_OFF -> {").substringBefore("Intent.ACTION_SCREEN_ON -> {")
+        assertThat(screenOff).containsMatch("(?s)machine\\.onScreenOff\\(.*?sync\\(\\)")
+        assertThat(body(host, "fun syncWake(")).contains("WakeCycleCover.shouldAbandonWaiting(")
+        assertThat(host).contains("resolve(\"handoff\")")
         assertThat(host).contains("DisposableEffect(cover) { onDispose { cover?.covered = false; latestVisibleChange(false) } }")
         // the signal reaches the lifecycle cap through a listener, not through composition
         val freeze = code(text(main, "presentation/lockscreen/FreezeWhileCovered.kt"))
@@ -181,7 +185,7 @@ class B25WiringBoundaryTest {
         val activity = code(text(main, "MainActivity.kt"))
         assertThat(activity).contains("hidden = (lockSurfaceVisible || lockCover.covered) && !lockRevealing")
         assertThat(activity).contains("cover = lockCover")
-        // the wake cycle's own timing logic is what it was: the machine knows nothing of the cover
+        // The wake cycle exposes its start time while the cover deadline belongs to the host.
         assertThat(code(text(main, "presentation/lockscreen/WakeCycle.kt"))).doesNotContain("Cover")
     }
 

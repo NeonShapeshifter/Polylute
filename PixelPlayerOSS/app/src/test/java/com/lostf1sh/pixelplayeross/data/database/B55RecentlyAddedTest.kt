@@ -56,7 +56,7 @@ class B55RecentlyAddedTest {
             every { repo.getGenres() } returns flowOf(emptyList())
             val preferences=mockk<UserPreferencesRepository>()
             every { preferences.minTracksPerAlbumFlow } returns flowOf(1)
-            val holder=LibraryStateHolder(repo,preferences, emptyGenreImagery())
+            val holder=LibraryStateHolder(repo,preferences, emptyGenreImagery(), this)
             @Suppress("UNCHECKED_CAST")
             val cache=holder.javaClass.getDeclaredField("_allSongs").apply { isAccessible=true }.get(holder) as MutableStateFlow<ImmutableList<Song>>
             cache.value=(1L..5L).map { n -> Kit.song(n).copy(artistId=if(n==4L) 1L else artist[n.toInt()-1],dateAdded=dates[n.toInt()-1],

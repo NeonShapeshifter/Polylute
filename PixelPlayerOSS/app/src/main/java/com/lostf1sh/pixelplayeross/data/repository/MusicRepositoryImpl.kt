@@ -24,6 +24,7 @@ import javax.inject.Singleton
 import androidx.core.net.toUri
 import com.lostf1sh.pixelplayeross.data.database.FavoritesDao
 import com.lostf1sh.pixelplayeross.data.database.MusicDao
+import com.lostf1sh.pixelplayeross.data.database.PixelPlayerDatabase
 import com.lostf1sh.pixelplayeross.data.database.SearchHistoryDao
 import com.lostf1sh.pixelplayeross.data.database.SearchHistoryEntity
 import com.lostf1sh.pixelplayeross.data.database.SongSearchRow
@@ -58,11 +59,13 @@ import com.lostf1sh.pixelplayeross.utils.DirectoryFilterUtils
 import com.lostf1sh.pixelplayeross.utils.LogUtils
 import com.lostf1sh.pixelplayeross.utils.StorageType
 import com.lostf1sh.pixelplayeross.utils.StorageUtils
+import com.lostf1sh.pixelplayeross.utils.boundedMemoryMap
 import com.lostf1sh.pixelplayeross.utils.toHexString
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -72,6 +75,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -108,6 +112,7 @@ class MusicRepositoryImpl @Inject constructor(
      * and the library does not know they exist.
      */
     private val libraryChangeSignal: com.lostf1sh.pixelplayeross.data.stats.LibraryChangeSignal,
+    private val database: PixelPlayerDatabase? = null,
 ) : MusicRepository {
 
     companion object {
@@ -142,6 +147,28 @@ class MusicRepositoryImpl @Inject constructor(
 
     /** Cached directory filter — recomputed when allowed/blocked dirs preferences change or when the set of song folders changes. */
     data class CachedDirFilter(val allowedParentDirs: List<String> = emptyList(), val applyFilter: Boolean = false)
+
+    private data class OrderedSongIdsRequest(
+        val sort: SortOption,
+        val storage: StorageFilter,
+        val directories: CachedDirFilter,
+        val libraryVersion: Long,
+        val databaseVersion: Long?,
+        val liked: Boolean,
+    )
+
+    private val orderedSongIdsCache = boundedMemoryMap<OrderedSongIdsRequest, List<Long>>(4)
+    private val orderedSongIdsDatabaseVersion = MutableStateFlow<Long?>(null)
+
+    init {
+        database?.let { db ->
+            repositoryScope.launch {
+                db.invalidationTracker.createFlow("songs", "favorites").collect {
+                    orderedSongIdsDatabaseVersion.update { (it ?: -1L) + 1L }
+                }
+            }
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val cachedDirFilter: StateFlow<CachedDirFilter> = combine(
@@ -786,6 +813,15 @@ class MusicRepositoryImpl @Inject constructor(
         }.flowOn(Dispatchers.IO)
     }
 
+    override suspend fun getSongsByIdsOnce(songIds: List<String>): List<Song> = withContext(Dispatchers.IO) {
+        val longIds = songIds.mapNotNull(String::toLongOrNull)
+        if (longIds.isEmpty()) return@withContext emptyList()
+        val songsById = musicDao.getSongsByIdsListSimple(longIds).associate {
+            it.id.toString() to it.toSong(artworkAbsent = ::isArtworkAbsentMarked)
+        }
+        songIds.mapNotNull(songsById::get)
+    }
+
     override suspend fun getSongByPath(path: String): Song? {
         return withContext(Dispatchers.IO) {
             musicDao.getSongByPath(path)?.toSong()
@@ -1075,17 +1111,19 @@ class MusicRepositoryImpl @Inject constructor(
                     allowedParentDirs = allowedParentDirs,
                     applyDirectoryFilter = applyDirectoryFilter,
                     filterMode = storageFilter.toFilterMode()
-                ).map { folderSongs ->
-                    folderTreeBuilder.buildFolderTree(
-                        folderSongs = folderSongs,
-                        allowedDirs = config.allowedDirs,
-                        blockedDirs = config.blockedDirs,
-                        isFolderFilterActive = config.isFolderFilterActive,
-                        folderSource = config.folderSource,
-                        context = context,
-                        preferredRootPath = config.volumeRoot
-                    )
-                }
+                ).distinctUntilChanged()
+                    .map { folderSongs ->
+                        folderTreeBuilder.buildFolderTree(
+                            folderSongs = folderSongs,
+                            allowedDirs = config.allowedDirs,
+                            blockedDirs = config.blockedDirs,
+                            isFolderFilterActive = config.isFolderFilterActive,
+                            folderSource = config.folderSource,
+                            context = context,
+                            preferredRootPath = config.volumeRoot
+                        )
+                    }
+                    .distinctUntilChanged()
             }.flatMapLatest { it }
         }.conflate().flowOn(Dispatchers.IO)
     }
@@ -1105,28 +1143,35 @@ class MusicRepositoryImpl @Inject constructor(
 
     override suspend fun getSongIdsSorted(
         sortOption: SortOption,
-        storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter
-    ): List<Long> = withContext(Dispatchers.IO) {
-        val filter = cachedDirFilter.value
-        musicDao.getSongIdsSorted(
-            allowedParentDirs = filter.allowedParentDirs,
-            applyDirectoryFilter = filter.applyFilter,
-            sortOrder = sortOption.storageKey,
-            filterMode = storageFilter.toFilterMode()
-        )
-    }
+        storageFilter: StorageFilter
+    ): List<Long> = getOrderedSongIds(sortOption, storageFilter, liked = false)
 
     override suspend fun getFavoriteSongIdsSorted(
         sortOption: SortOption,
-        storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter
-    ): List<Long> = withContext(Dispatchers.IO) {
+        storageFilter: StorageFilter
+    ): List<Long> = getOrderedSongIds(sortOption, storageFilter, liked = true)
+
+    private suspend fun getOrderedSongIds(
+        sortOption: SortOption,
+        storageFilter: StorageFilter,
+        liked: Boolean,
+    ): List<Long> {
         val filter = cachedDirFilter.value
-        musicDao.getFavoriteSongIdsSorted(
-            allowedParentDirs = filter.allowedParentDirs,
-            applyDirectoryFilter = filter.applyFilter,
-            sortOrder = sortOption.storageKey,
-            filterMode = storageFilter.toFilterMode()
+        val request = OrderedSongIdsRequest(
+            sortOption, storageFilter, filter, libraryChangeSignal.version.value,
+            orderedSongIdsDatabaseVersion.value, liked,
         )
+        orderedSongIdsCache.get(request)?.let { return it }
+        // A cache miss belongs to the caller so superseding playback also cancels its read.
+        val sort = sortOption.storageKey
+        val mode = storageFilter.toFilterMode()
+        val orderedIds = if (liked) {
+            musicDao.getFavoriteSongIdsSorted(filter.allowedParentDirs, filter.applyFilter, sort, mode)
+        } else {
+            musicDao.getSongIdsSorted(filter.allowedParentDirs, filter.applyFilter, sort, mode)
+        }
+        if (request.databaseVersion != null) orderedSongIdsCache[request] = orderedIds
+        return orderedIds
     }
 
     override suspend fun getSongIdByContentUri(contentUri: String): Long? =

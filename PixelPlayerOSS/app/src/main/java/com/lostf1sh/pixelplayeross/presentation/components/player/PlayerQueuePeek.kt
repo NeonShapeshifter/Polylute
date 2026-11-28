@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,23 +35,15 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.MediaItem
 import com.lostf1sh.pixelplayeross.R
-import com.lostf1sh.pixelplayeross.data.model.Song
-import com.lostf1sh.pixelplayeross.presentation.components.songTitleLabel
 import com.lostf1sh.pixelplayeross.ui.ds.Dap
 import com.lostf1sh.pixelplayeross.ui.ds.DapIcon
 import com.lostf1sh.pixelplayeross.ui.ds.DapIconKind
 import com.lostf1sh.pixelplayeross.ui.ds.DapSizes
 import com.lostf1sh.pixelplayeross.ui.ds.DapSpacing
 import com.lostf1sh.pixelplayeross.ui.ds.DapType
-import kotlinx.collections.immutable.ImmutableList
-
-/**
- * The song after the one on screen (B32-Q4), by the rule the artwork's skip uses ([predictSkipNextCarouselIndex]): the next in the queue as
- * it is listed (which is play order when shuffle is on), the first again when the queue repeats, none at the end of a queue that does not.
- */
-internal fun upNextSong(queue: ImmutableList<Song>, currentIndex: Int?, repeatMode: Int): Song? =
-    predictSkipNextCarouselIndex(currentIndex, queue, repeatMode)?.let { queue.getOrNull(it) }
+import com.lostf1sh.pixelplayeross.utils.withoutPlaceholderMetadata
 
 /**
  * How tall the folded queue is above the system's strip (B33-U1): a handle (8 dp above and 4 dp tall) and a 48 dp row, plus the [QueuePeekBottomGap]
@@ -73,7 +66,7 @@ internal val QueuePeekBottomGap = 8.dp
  */
 @Composable
 internal fun QueueFoldedStrip(
-    next: Song?,
+    next: MediaItem?,
     interactive: Boolean,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
@@ -87,7 +80,8 @@ internal fun QueueFoldedStrip(
 ) {
     val openLabel = stringResource(R.string.player_queue_peek_open)
     val label = stringResource(R.string.queue_title_next)
-    val nextTitle = next?.let { songTitleLabel(it) }
+    val title = remember(next) { next?.mediaMetadata?.title?.toString().withoutPlaceholderMetadata() }
+    val nextTitle = if (next != null) title ?: stringResource(R.string.unknown_song_title) else null
     val spoken = listOfNotNull(label, nextTitle).joinToString(", ")
     Column(
         modifier = modifier

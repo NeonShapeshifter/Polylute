@@ -74,6 +74,7 @@ class B78PlaylistUiTest {
         every { it.favoriteSongIds } returns MutableStateFlow(emptySet())
         every { it.navBarCompactMode } returns MutableStateFlow(false)
         every { it.selectedSongForInfo } returns MutableStateFlow(null)
+        every { it.isPreparingFullQueuePlayback } returns MutableStateFlow(false)
     }
 
     @Composable

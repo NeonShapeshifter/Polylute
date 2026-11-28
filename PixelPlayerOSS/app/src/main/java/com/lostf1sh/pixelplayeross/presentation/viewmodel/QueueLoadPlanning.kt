@@ -3,6 +3,7 @@ package com.lostf1sh.pixelplayeross.presentation.viewmodel
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import com.lostf1sh.pixelplayeross.data.service.player.QueueLoadSkipHold
 import com.lostf1sh.pixelplayeross.data.service.player.hasQueueNeighbour
 import com.lostf1sh.pixelplayeross.utils.PlayOrder
@@ -10,6 +11,39 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
+
+/** Reorders loaded occurrences of ranked songs, keeping unranked entries and the shuffle sequence. */
+internal class SortedPlaybackQueue(
+    val items: List<MediaItem>,
+    val currentIndex: Int,
+    val playOrder: IntArray?,
+)
+
+internal fun sortLoadedQueue(
+    items: List<MediaItem>,
+    currentIndex: Int,
+    playOrder: IntArray?,
+    sortedIds: List<Long>,
+): SortedPlaybackQueue? {
+    if (currentIndex !in items.indices) return null
+    val ranks = sortedIds.withIndex().associate { (rank, id) -> id.toString() to rank }
+    val rankedSlots = items.indices.filter { items[it].mediaId in ranks }
+    val sortedSlots = rankedSlots.sortedBy { ranks.getValue(items[it].mediaId) }
+    if (rankedSlots == sortedSlots) return null
+
+    val reordered = items.toMutableList()
+    val oldToNew = IntArray(items.size) { it }
+    rankedSlots.forEachIndexed { index, slot ->
+        val oldIndex = sortedSlots[index]
+        reordered[slot] = items[oldIndex]
+        oldToNew[oldIndex] = slot
+    }
+    return SortedPlaybackQueue(
+        items = reordered,
+        currentIndex = oldToNew[currentIndex],
+        playOrder = playOrder?.let { order -> IntArray(order.size) { oldToNew[order[it]] } },
+    )
+}
 
 /**
  * B47-A1: the rest of a big queue (4,938 `MediaItem`s, ~0.3 ms each, a `Bundle` of 13 extras per item, ~1.4 s of continuous work in the owner's 2026-10-29 log) used to be built
@@ -85,6 +119,18 @@ internal object LoadedQueueReuse {
             if (queueIds[i] != sortedIds[i].toString()) return false
         }
         return true
+    }
+
+    fun indexInMatchingTimeline(timeline: Timeline, sortedIds: List<Long>, songId: String): Int {
+        if (timeline.windowCount != sortedIds.size) return -1
+        val window = Timeline.Window()
+        var targetIndex = -1
+        for (index in sortedIds.indices) {
+            val mediaId = timeline.getWindow(index, window).mediaItem.mediaId
+            if (mediaId != sortedIds[index].toString()) return -1
+            if (mediaId == songId && targetIndex == -1) targetIndex = index
+        }
+        return targetIndex
     }
 
     /** The index of [songId] among the [count] items a player holds, or null: it is not in the window it was given. */
@@ -170,6 +216,14 @@ internal class QueueLoadPlan private constructor(
     val restAfter: IntRange get() = (windowEnd + 1) until size
 
     val hasRest: Boolean get() = windowSize < size
+
+    /** Translate a base-list index while the player is still receiving this queue's segments. */
+    fun attachedIndex(index: Int, attachedCount: Int): Int? = when (attachedCount) {
+        size -> index.takeIf { it in 0 until size }
+        windowSize -> index.takeIf { it in window }?.minus(windowStart)
+        windowEnd + 1 -> index.takeIf { it in 0..windowEnd }
+        else -> null
+    }
 
     /** The player's order over the block (positions to indices inside it): [order] restricted to the block. Null without a sequence. */
     val blockOrder: IntArray? = order?.let { PlayOrder.restrictTo(it, windowStart, windowSize) }
@@ -409,6 +463,7 @@ internal suspend fun loadRestOfQueue(
     onAttached: (played: List<Int>, attachMs: Long) -> Unit,
     clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
     yieldBetweenCalls: suspend () -> Unit = { kotlinx.coroutines.yield() },
+    onFinished: () -> Unit = {},
 ): Boolean {
     try {
         val before = buildItems(plan.restBefore)
@@ -434,5 +489,6 @@ internal suspend fun loadRestOfQueue(
     } finally {
         visits.stop()
         hold.end(token)
+        onFinished()
     }
 }

@@ -404,7 +404,10 @@ fun LibraryScreen(
     val searchOpen = openSearchTabs[currentTabId] == true
     val searchEdit = searchEdits[currentTabId].orEmpty()
     LaunchedEffect(currentTabId, searchEdit, searchOpen) {
-        if (searchOpen) { kotlinx.coroutines.delay(150); libraryViewModel.tabSearch.set(currentTabId, searchEdit) }
+        if (searchOpen) {
+            if (searchEdit.isNotBlank()) kotlinx.coroutines.delay(150)
+            libraryViewModel.tabSearch.set(currentTabId, searchEdit)
+        }
     }
     DisposableEffect(libraryViewModel) { onDispose { libraryViewModel.tabSearch.clear() } }
 
@@ -795,6 +798,9 @@ fun LibraryScreen(
         containerColor = Dap.page,
         floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
+            val isPreparingQueuePlayback by remember(playerViewModel) {
+                playerViewModel.isPreparingFullQueuePlayback.map { it }
+            }.collectAsStateWithLifecycle(initialValue = false)
             LibraryFloatingActions(
                 // Clear the app's own bottom chrome (nav bar + mini-player), which is drawn over
                 // this Scaffold rather than by it.
@@ -826,6 +832,7 @@ fun LibraryScreen(
                 showShuffle = (fabTab != LibraryTabId.PLAYLISTS && fabTab != LibraryTabId.FOLDERS && fabTab != LibraryTabId.COLLECTIONS) ||
                     folderDiscs.showShuffle,
                 shuffleEnabled = fabTab != LibraryTabId.FOLDERS || folderDiscs.enabled,
+                isPreparingPlayback = isPreparingQueuePlayback,
                 onShuffleClick = {
                     when (fabTab) {
                         LibraryTabId.LIKED -> playerViewModel.shuffleFavoriteSongs()
@@ -1000,8 +1007,27 @@ fun LibraryScreen(
 
                         val playlistUiState by playlistViewModel.uiState.collectAsStateWithLifecycle()
                         val playlistQuery = appliedQueries[LibraryTabId.PLAYLISTS].orEmpty()
-                        val visiblePlaylists by produceState(initialValue = playlistUiState.playlists, playlistUiState.playlists, playlistQuery) {
-                            value = withContext(Dispatchers.Default) { LibraryTabSearch.filter(playlistUiState.playlists, playlistQuery) { it.name }.toImmutableList() }
+                        val prefoldedPlaylists by produceState<com.lostf1sh.pixelplayeross.presentation.viewmodel.PreFoldedLibraryRows<com.lostf1sh.pixelplayeross.data.model.Playlist>?>(
+                            initialValue = null,
+                            playlistUiState.playlists,
+                            playlistQuery.isNotBlank(),
+                        ) {
+                            value = if (playlistUiState.playlists.size > 64 && playlistQuery.isNotBlank()) {
+                                withContext(Dispatchers.Default) {
+                                    com.lostf1sh.pixelplayeross.presentation.viewmodel.PreFoldedLibraryRows(playlistUiState.playlists) { arrayOf(it.name) }
+                                }
+                            } else null
+                        }
+                        val visiblePlaylists by produceState(initialValue = playlistUiState.playlists, playlistUiState.playlists, prefoldedPlaylists, playlistQuery) {
+                            value = withContext(Dispatchers.Default) {
+                                val needle = LibraryTabSearch.foldQuery(playlistQuery)
+                                val cached = prefoldedPlaylists
+                                when {
+                                    needle.isEmpty() -> playlistUiState.playlists
+                                    cached != null && cached.items === playlistUiState.playlists -> cached.filterAndRank(needle).toImmutableList()
+                                    else -> LibraryTabSearch.filter(playlistUiState.playlists, playlistQuery) { it.name }.toImmutableList()
+                                }
+                            }
                         }
                         val allSongsLazyPagingItems = libraryViewModel.songsPagingFlow.collectAsLazyPagingItems()
                         val albumsLazyPagingItems = libraryViewModel.albumsPagingFlow.collectAsLazyPagingItems()
@@ -1280,7 +1306,7 @@ fun LibraryScreen(
                                     .fillMaxWidth()
                                     .padding(top = 0.dp),
                                 pageSpacing = 0.dp,
-                                beyondViewportPageCount = 1,
+                                beyondViewportPageCount = 0,
                                 key = { it }
                             ) { page ->
                                 val tabIndex = resolveTabIndex(
@@ -1297,9 +1323,31 @@ fun LibraryScreen(
                                         // would look for browsing their library.
                                         val genres by playerViewModel.genres.collectAsStateWithLifecycle()
                                         val genreQuery = appliedQueries[LibraryTabId.GENRES].orEmpty()
-                                        val shownGenres by produceState(initialValue = genres, genres, genreQuery) { value = withContext(Dispatchers.Default) { LibraryTabSearch.filter(genres, genreQuery) { it.name }.toImmutableList() } }
+                                        val prefoldedGenres by produceState<com.lostf1sh.pixelplayeross.presentation.viewmodel.PreFoldedLibraryRows<com.lostf1sh.pixelplayeross.data.model.Genre>?>(
+                                            initialValue = null,
+                                            genres,
+                                            genreQuery.isNotBlank(),
+                                        ) {
+                                            value = if (genres.size > 64 && genreQuery.isNotBlank()) {
+                                                withContext(Dispatchers.Default) {
+                                                    com.lostf1sh.pixelplayeross.presentation.viewmodel.PreFoldedLibraryRows(genres) { arrayOf(it.name) }
+                                                }
+                                            } else null
+                                        }
+                                        val shownGenres by produceState(initialValue = genres, genres, prefoldedGenres, genreQuery) {
+                                            value = withContext(Dispatchers.Default) {
+                                                val needle = LibraryTabSearch.foldQuery(genreQuery)
+                                                val cached = prefoldedGenres
+                                                when {
+                                                    needle.isEmpty() -> genres
+                                                    cached != null && cached.items === genres -> cached.filterAndRank(needle).toImmutableList()
+                                                    else -> LibraryTabSearch.filter(genres, genreQuery) { it.name }.toImmutableList()
+                                                }
+                                            }
+                                        }
                                         GenreCategoriesGrid(
                                             genres = shownGenres,
+                                            query = genreQuery,
                                             bottomContentPadding = bottomBarHeightDp + LocalDapPlayerShelfHeight.current + floatingActionsGap,
                                             onGenreClick = { genre ->
                                                 navController.navigateSafely(
@@ -2480,16 +2528,40 @@ fun LibraryFoldersTab(
         ) { (playlistMode, targetPath) ->
             pathStates.SaveableStateProvider("$playlistMode:$flatList:$targetPath") {
                 val listState = rememberLazyListState()
+                var preSearchIndex by remember { mutableIntStateOf(0) }
+                var preSearchOffset by remember { mutableIntStateOf(0) }
+                var wasFiltering by remember { mutableStateOf(folderQuery.isNotBlank()) }
+                LaunchedEffect(folderQuery.isNotBlank()) {
+                    val nowFiltering = folderQuery.isNotBlank()
+                    if (!wasFiltering && nowFiltering) {
+                        preSearchIndex = listState.firstVisibleItemIndex
+                        preSearchOffset = listState.firstVisibleItemScrollOffset
+                        listState.scrollToItem(0)
+                    } else if (wasFiltering && !nowFiltering) {
+                        listState.scrollToItem(preSearchIndex, preSearchOffset)
+                    }
+                    wasFiltering = nowFiltering
+                }
                 val coroutineScope = rememberCoroutineScope()
                 val visibilityCallback by rememberUpdatedState(onLocateCurrentSongVisibilityChanged)
                 val registerActionCallback by rememberUpdatedState(onRegisterLocateCurrentSongAction)
                 var lastHandledFolderSortKey by remember { mutableStateOf(currentSortOption.storageKey) }
                 var pendingFolderSortScrollReset by remember { mutableStateOf(false) }
 
-                val flattenedFolders = remember(folders, currentSortOption, folderQuery) {
-                    sortMusicFoldersByOption(flattenFolders(folders).map { it.copy(name = File(it.path).name) }, currentSortOption)
-                        .filter { LibraryTabSearch.matchesQuery(folderQuery, it.name, folderRelativePath(it)) }
+                val allFlattenedSync = remember(folders, currentSortOption) {
+                    val flat = flattenFolders(folders)
+                    if (flat.size <= 64) {
+                        sortMusicFoldersByOption(flat.map { it.copy(name = File(it.path).name) }, currentSortOption)
+                    } else null
                 }
+                val allFlattenedAsync by produceState<List<MusicFolder>>(initialValue = emptyList(), folders, currentSortOption) {
+                    if (allFlattenedSync == null) {
+                        value = withContext(Dispatchers.Default) {
+                            sortMusicFoldersByOption(flattenFolders(folders).map { it.copy(name = File(it.path).name) }, currentSortOption)
+                        }
+                    }
+                }
+                val allFlattenedSorted = allFlattenedSync ?: allFlattenedAsync
 
                 val isRoot = targetPath == FOLDER_NAVIGATION_ROOT_KEY
                 // Both destinations stay composed during the transition. Each must keep its own folder data,
@@ -2499,20 +2571,83 @@ fun LibraryFoldersTab(
                         ?: currentFolder?.takeIf { it.path == targetPath }
                 }
                 val showPlaylistCards = playlistMode && !flatList && activeFolder == null
-                val itemsToShow = remember(activeFolder, folders, flattenedFolders, currentSortOption, flatList, folderQuery) {
+                val rawItemsForMode = remember(activeFolder, folders, allFlattenedSorted, currentSortOption, flatList, showPlaylistCards) {
                     when {
-                        showPlaylistCards || (flatList && activeFolder == null) -> flattenedFolders
+                        showPlaylistCards || (flatList && activeFolder == null) -> allFlattenedSorted
                         flatList -> emptyList()
                         activeFolder != null -> sortMusicFoldersByOption(activeFolder.subFolders, currentSortOption)
                         else -> sortMusicFoldersByOption(folders, currentSortOption)
-                    }.filter { LibraryTabSearch.matchesQuery(folderQuery, it.name, folderRelativePath(it)) }
-                }.toImmutableList()
-
-                val songsToShow by produceState<ImmutableList<Song>>(initialValue = persistentListOf<Song>(), activeFolder, currentSortOption, folderQuery) {
-                    value = withContext(Dispatchers.Default) {
-                        sortSongsForFolderView(activeFolder?.songs ?: emptyList(), currentSortOption).filter { LibraryTabSearch.songMatches(folderQuery, it) }.toImmutableList()
                     }
                 }
+                val itemsToShowSync = remember(rawItemsForMode, folderQuery) {
+                    if (rawItemsForMode.size <= 64) {
+                        val needle = LibraryTabSearch.foldQuery(folderQuery)
+                        LibraryTabSearch.filterAndRankFolded(rawItemsForMode, needle) { arrayOf(it.name, folderRelativePath(it)) }.toImmutableList()
+                    } else null
+                }
+                val prefoldedFolderItems by produceState<com.lostf1sh.pixelplayeross.presentation.viewmodel.PreFoldedLibraryRows<MusicFolder>?>(
+                    initialValue = null,
+                    rawItemsForMode,
+                    folderQuery.isNotBlank(),
+                ) {
+                    value = if (rawItemsForMode.size > 64 && folderQuery.isNotBlank()) {
+                        withContext(Dispatchers.Default) {
+                            com.lostf1sh.pixelplayeross.presentation.viewmodel.PreFoldedLibraryRows(rawItemsForMode) { arrayOf(it.name, folderRelativePath(it)) }
+                        }
+                    } else null
+                }
+                val itemsToShowAsync by produceState<ImmutableList<MusicFolder>>(
+                    initialValue = persistentListOf(),
+                    rawItemsForMode, prefoldedFolderItems, folderQuery,
+                ) {
+                    if (itemsToShowSync == null) {
+                        value = withContext(Dispatchers.Default) {
+                            val needle = LibraryTabSearch.foldQuery(folderQuery)
+                            val cached = prefoldedFolderItems
+                            when {
+                                needle.isEmpty() -> rawItemsForMode.toImmutableList()
+                                cached != null && cached.items === rawItemsForMode -> cached.filterAndRank(needle).toImmutableList()
+                                else -> LibraryTabSearch.filterAndRankFolded(rawItemsForMode, needle) { arrayOf(it.name, folderRelativePath(it)) }.toImmutableList()
+                            }
+                        }
+                    }
+                }
+                val itemsToShow = itemsToShowSync ?: itemsToShowAsync
+
+                val activeFolderSongs = activeFolder?.songs ?: emptyList()
+                val sortedActiveFolderSongs = remember(activeFolderSongs, currentSortOption) {
+                    sortSongsForFolderView(activeFolderSongs, currentSortOption)
+                }
+                val songsToShowSync = remember(sortedActiveFolderSongs, folderQuery) {
+                    if (sortedActiveFolderSongs.size <= 64) {
+                        LibraryTabSearch.filterSongs(sortedActiveFolderSongs, folderQuery).toImmutableList()
+                    } else null
+                }
+                val prefoldedFolderSongs by produceState<com.lostf1sh.pixelplayeross.presentation.viewmodel.PreFoldedLibraryRows<Song>?>(
+                    initialValue = null,
+                    sortedActiveFolderSongs,
+                    folderQuery.isNotBlank(),
+                ) {
+                    value = if (sortedActiveFolderSongs.size > 64 && folderQuery.isNotBlank()) {
+                        withContext(Dispatchers.Default) {
+                            com.lostf1sh.pixelplayeross.presentation.viewmodel.PreFoldedLibraryRows(sortedActiveFolderSongs, LibraryTabSearch::songFields)
+                        }
+                    } else null
+                }
+                val songsToShowAsync by produceState<ImmutableList<Song>>(initialValue = persistentListOf<Song>(), sortedActiveFolderSongs, prefoldedFolderSongs, folderQuery) {
+                    if (songsToShowSync == null) {
+                        value = withContext(Dispatchers.Default) {
+                            val needle = LibraryTabSearch.foldQuery(folderQuery)
+                            val cached = prefoldedFolderSongs
+                            when {
+                                needle.isEmpty() -> sortedActiveFolderSongs.toImmutableList()
+                                cached != null && cached.items === sortedActiveFolderSongs -> cached.filterAndRank(needle).toImmutableList()
+                                else -> LibraryTabSearch.filterSongs(sortedActiveFolderSongs, folderQuery).toImmutableList()
+                            }
+                        }
+                    }
+                }
+                val songsToShow = songsToShowSync ?: songsToShowAsync
                 val currentSong = stablePlayerState.currentSong
                 val currentSongId = currentSong?.id
                 val currentSongIndexInSongs = remember(songsToShow, currentSongId) {
@@ -2631,6 +2766,10 @@ fun LibraryFoldersTab(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 DapSkeletonList(count = 5, showArt = true)
                             }
+                        }
+
+                        folderQuery.isNotBlank() && itemsToShow.isEmpty() && songsToShow.isEmpty() -> {
+                            com.lostf1sh.pixelplayeross.presentation.components.LibrarySearchNoResults(folderQuery)
                         }
 
                         itemsToShow.isEmpty() && songsToShow.isEmpty() -> {
@@ -2798,7 +2937,6 @@ fun AlbumGridItemRedesigned(
 ) {
     // `albumColorSchemePairFlow` stays in the signature for its callers, but the grid cell paints
     // no artwork-derived tint: in this system the artwork is the only colour a cell carries.
-    val accent = LocalDapAccent.current
 
     if (isLoading) {
         Column(Modifier.fillMaxWidth()) {
@@ -2834,6 +2972,7 @@ fun AlbumGridItemRedesigned(
                 onLongClick = onLongPress
             )
             if (isSelectionMode && isSelected) {
+                val accent = LocalDapAccent.current
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -2913,7 +3052,6 @@ fun AlbumListItem(
 ) {
     // `albumColorSchemePairFlow` stays in the signature for its callers; the row itself paints no
     // artwork-derived tint.
-    val accent = LocalDapAccent.current
 
     if (isLoading) {
         DapSkeletonRow(showArt = true)
@@ -2928,6 +3066,7 @@ fun AlbumListItem(
                 artwork = { AlbumArtwork(album.albumArtUriString, albumTitleLabel(album), com.lostf1sh.pixelplayeross.utils.ArtworkRequestSize.forCell(DapSizes.ThumbRow)) },
                 trailing = if (isSelectionMode && isSelected) {
                     {
+                        val accent = LocalDapAccent.current
                         Text(
                             text = selectionIndex?.toString() ?: "✓",
                             style = DapType.ValueSmall,
@@ -3044,6 +3183,7 @@ internal fun LibraryFloatingActions(
     onLocateClick: () -> Unit,
     playEnabled: Boolean = true,
     shuffleEnabled: Boolean = true,
+    isPreparingPlayback: Boolean = false,
 ) {
     if (!showPlay && !showShuffle && !showLocate) return
     // Bottom-aligned: Play shares its height with Shuffle, the one that is always there, so Locate
@@ -3058,6 +3198,7 @@ internal fun LibraryFloatingActions(
                 contentDescription = stringResource(R.string.play_playback),
                 onClick = onPlayClick,
                 enabled = playEnabled,
+                showBusyRing = isPreparingPlayback,
             )
         }
         Spacer(Modifier.weight(1f))
@@ -3078,6 +3219,7 @@ internal fun LibraryFloatingActions(
                     contentDescription = stringResource(R.string.cd_shuffle_play),
                     onClick = onShuffleClick,
                     enabled = shuffleEnabled,
+                    showBusyRing = isPreparingPlayback,
                 )
             }
         }
@@ -3090,23 +3232,33 @@ private fun DapFloatingLibraryAction(
     contentDescription: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    showBusyRing: Boolean = false,
 ) {
     val coverScheme = com.lostf1sh.pixelplayeross.ui.ds.LocalDapCoverScheme.current
     val container = coverScheme?.secondaryContainer ?: Dap.surfaceRaised
     val content = coverScheme?.onSecondaryContainer ?: Dap.secondaryText
-    FilledTonalIconButton(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = container,
-            contentColor = content,
-            disabledContainerColor = container.copy(alpha = 0.5f),
-            disabledContentColor = Dap.disabledText,
-        ),
-        modifier = Modifier.size(48.dp)
-    ) {
-        Icon(imageVector = icon, contentDescription = contentDescription)
+    Box(contentAlignment = Alignment.Center) {
+        FilledTonalIconButton(
+            onClick = onClick,
+            enabled = enabled,
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = container,
+                contentColor = content,
+                disabledContainerColor = container.copy(alpha = 0.5f),
+                disabledContentColor = Dap.disabledText,
+            ),
+            modifier = Modifier.size(48.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = contentDescription)
+        }
+        if (showBusyRing) {
+            androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.size(48.dp),
+                color = LocalDapAccent.current,
+                strokeWidth = 2.dp,
+            )
+        }
     }
 }
 

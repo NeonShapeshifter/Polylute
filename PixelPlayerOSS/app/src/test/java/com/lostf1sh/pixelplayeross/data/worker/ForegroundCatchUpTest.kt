@@ -20,15 +20,17 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ForegroundCatchUpTest {
 
-    private class Rig(scope: TestScope, setupDone: Boolean = true) {
+    private class Rig(scope: TestScope, setupDone: Boolean = true, playbackActive: Boolean = false) {
         val scheduledAt = mutableListOf<Long>()
         val log = mutableListOf<String>()
         var setupDone = setupDone
+        var playbackActive = playbackActive
         val catchUp = ForegroundCatchUp(
             scope = scope,
             cooldownMs = 60_000L,
             now = { scope.currentTime },
             initialSetupDone = { this.setupDone },
+            isPlaybackActive = { this.playbackActive },
             enqueueIncrementalSync = { scheduledAt += scope.currentTime },
             log = { log += it },
         )
@@ -150,6 +152,22 @@ class ForegroundCatchUpTest {
         assertThat(rig.log).contains("Skipping foreground catch-up sync: initial setup not finished")
         // finished meanwhile: the next foreground schedules
         rig.setupDone = true
+        rig.catchUp.onForeground()
+        advanceTimeBy(FOREGROUND_SETTLE_MS + 1)
+        assertThat(rig.scheduledAt).hasSize(1)
+    }
+
+    @Test
+    fun `foreground catch-up does not enqueue while playback is active and does not burn cooldown`() = runTest {
+        val rig = Rig(this, playbackActive = true)
+        rig.catchUp.onForeground()
+        advanceTimeBy(FOREGROUND_SETTLE_MS + 1)
+        assertThat(rig.scheduledAt).isEmpty()
+        assertThat(rig.log).contains("Skipping foreground catch-up sync (playback active)")
+
+        // Once playback stops, the next foreground is not blocked by cooldown from the skipped attempt.
+        rig.playbackActive = false
+        advanceTimeBy(5_000)
         rig.catchUp.onForeground()
         advanceTimeBy(FOREGROUND_SETTLE_MS + 1)
         assertThat(rig.scheduledAt).hasSize(1)

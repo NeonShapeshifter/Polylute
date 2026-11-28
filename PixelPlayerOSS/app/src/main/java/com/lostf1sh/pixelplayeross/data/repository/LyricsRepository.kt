@@ -86,6 +86,11 @@ interface LyricsRepository {
     fun clearCache()
 
     /**
+     * Releases in-memory cache on memory pressure.
+     */
+    fun trimMemory(level: Int) {}
+
+    /**
      * Scans local .lrc files for the provided songs and updates the database if found.
      * 
      * @param songs List of songs to scan for

@@ -3,6 +3,7 @@ package com.lostf1sh.pixelplayeross.data.library
 import com.lostf1sh.pixelplayeross.data.model.MusicFolder
 import com.lostf1sh.pixelplayeross.data.model.Song
 import com.lostf1sh.pixelplayeross.data.model.SortOption
+import com.lostf1sh.pixelplayeross.presentation.viewmodel.LibraryTabSearch
 import com.lostf1sh.pixelplayeross.utils.TextFold
 import java.io.File
 import java.util.Locale
@@ -117,10 +118,10 @@ internal fun sortSongsForFolderView(songs: List<Song>, sortOption: SortOption): 
 }
 
 private fun matchesFolderQuery(needle: String, vararg fields: String): Boolean =
-    needle.isEmpty() || fields.any { needle in TextFold.fold(it) }
+    LibraryTabSearch.matchesFolded(needle, *fields)
 
 internal fun songMatchesFolderQuery(song: Song, needle: String): Boolean =
-    matchesFolderQuery(needle, song.title, song.displayArtist, song.album, song.path)
+    LibraryTabSearch.songMatchesFolded(needle, song)
 
 /**
  * Whole-tree folder order matching what the screen shows (used by the folder long-press sheet,
@@ -160,10 +161,10 @@ fun folderDiscSongsInOrder(
     val needle = TextFold.fold(query)
     if (folder.songs.isNotEmpty()) {
         val sorted = sortSongsForFolderView(folder.songs, sortOption)
-        return if (needle.isEmpty()) sorted else sorted.filter { songMatchesFolderQuery(it, needle) }
+        return if (needle.isEmpty()) sorted else LibraryTabSearch.filterAndRankFolded(sorted, needle, LibraryTabSearch::songFields)
     }
     val visibleSubFolders = sortMusicFoldersByOption(folder.subFolders, sortOption).let { subs ->
-        if (needle.isEmpty()) subs else subs.filter { matchesFolderQuery(needle, it.name, folderRelativePath(it)) }
+        if (needle.isEmpty()) subs else LibraryTabSearch.filterAndRankFolded(subs, needle) { arrayOf(it.name, folderRelativePath(it)) }
     }
     val result = ArrayList<Song>()
     val seenIds = HashSet<String>()

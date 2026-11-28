@@ -2124,6 +2124,7 @@ class DualPlayerEngine @Inject constructor(
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            shuffleModeRevision++
             // B17-H1: [setShuffleEnabled] widens a window before it flips the flag, so it never gets here with one. A flip
             // that did not come through it (a head unit's or Android Auto's standard `setShuffleModeEnabled`) landed on a
             // master whose window was cut for the other order; it is widened, which restores the whole queue in its own
@@ -2475,6 +2476,9 @@ class DualPlayerEngine @Inject constructor(
     /** Counts the replacements and re-orderings of the master's queue (main thread): a draw made for one queue is never applied to another. */
     private var playlistGeneration = 0L
 
+    internal var shuffleModeRevision = 0L
+        private set
+
     /**
      * A token that is replaced whenever the master's queue changes (an item added, removed, moved or replaced, or the order
      * changed) and **not** when only the timeline object is: ExoPlayer hands out a new `Timeline` for every source update, which is
@@ -2485,6 +2489,8 @@ class DualPlayerEngine @Inject constructor(
     var queueRevision: Any = Any()
         private set
     private var redrawJob: Job? = null
+
+    internal fun refreshShuffleOrder() = dealQueueAgain()
 
     /**
      * Classic mode: deals the queue again after shuffle was switched on. The permutation is built off the main thread, then ONE
@@ -2580,22 +2586,32 @@ class DualPlayerEngine @Inject constructor(
      * other queue change.
      */
     private fun unwindowQueue(): Boolean {
-        val player = playerA
         val captured = captureQueue()
-        val baseIndex = captured.currentIndex
-        val base = captured.items
-        val playing = player.currentMediaItem ?: return false
-        if (baseIndex !in base.indices || base[baseIndex].mediaId != playing.mediaId) return false
-        val windowIndex = player.currentMediaItemIndex
-        if (windowIndex !in 0 until player.mediaItemCount) return false
+        return replaceQueueAroundCurrent(captured.items, captured.currentIndex)
+    }
 
-        val before = base.subList(0, baseIndex)
-        val after = base.subList(baseIndex + 1, base.size)
-        if (windowIndex > 0 || before.isNotEmpty()) {
-            player.replaceMediaItems(0, windowIndex, before)
+    /** Applies a library sort while keeping the current media item in the player. */
+    internal fun replaceQueueOrder(items: List<MediaItem>, currentIndex: Int, playOrder: IntArray?): Boolean {
+        if (transitionRunning) return false
+        cancelNext()
+        if (!replaceQueueAroundCurrent(items, currentIndex)) return false
+        return playOrder == null || setPlayOrder(playOrder)
+    }
+
+    private fun replaceQueueAroundCurrent(items: List<MediaItem>, currentIndex: Int): Boolean {
+        val player = playerA
+        val playing = player.currentMediaItem ?: return false
+        if (items.getOrNull(currentIndex)?.mediaId != playing.mediaId) return false
+        val oldIndex = player.currentMediaItemIndex
+        if (oldIndex !in 0 until player.mediaItemCount) return false
+
+        val before = items.subList(0, currentIndex)
+        val after = items.subList(currentIndex + 1, items.size)
+        if (oldIndex > 0 || before.isNotEmpty()) {
+            player.replaceMediaItems(0, oldIndex, before)
         }
-        if (player.currentMediaItemIndex != baseIndex) return false
-        player.replaceMediaItems(baseIndex + 1, player.mediaItemCount, after)
+        if (player.currentMediaItemIndex != currentIndex) return false
+        player.replaceMediaItems(currentIndex + 1, player.mediaItemCount, after)
         refreshQueueSnapshotFromMaster(windowStartIndex = 0, usesWindowedQueue = false)
         return true
     }

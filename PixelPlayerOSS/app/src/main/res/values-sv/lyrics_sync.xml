@@ -31,8 +31,6 @@
     <string name="lyrics_mode_desc">Var låttexten visas medan en låt spelas.</string>
     <string name="lyrics_mode_over_cover">Över omslaget</string>
     <string name="lyrics_mode_full_page">Helsida</string>
-    <string name="lyrics_mode_off">Av</string>
     <string name="lyrics_mode_over_cover_hint">Två rader under omslaget och låttextsidan</string>
     <string name="lyrics_mode_full_page_hint">Bara låttextsidan</string>
-    <string name="lyrics_mode_off_hint">Ingen låttext i spelaren</string>
 </resources>

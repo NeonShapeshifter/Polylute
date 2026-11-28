@@ -22,6 +22,19 @@ class QueueLoadPlanningTest {
 
     private fun item(id: String): MediaItem = MediaItem.Builder().setMediaId(id).build()
 
+    @Test
+    fun `sorting a playing library queue keeps its current occurrence and shuffled sequence`() {
+        val items = listOf(item("11"), item("extra"), item("12"), item("11"), item("13"))
+        val shuffle = intArrayOf(3, 4, 1, 0, 2)
+        val sorted = checkNotNull(sortLoadedQueue(items, 3, shuffle, listOf(13L, 12L, 11L)))
+        assertThat(sorted.items.map { it.mediaId }).containsExactly("13", "extra", "12", "11", "11").inOrder()
+        assertThat(sorted.items[sorted.currentIndex]).isSameInstanceAs(items[3])
+        val restoredShuffle = checkNotNull(sorted.playOrder)
+        shuffle.forEachIndexed { i, index ->
+            assertThat(sorted.items[restoredShuffle[i]]).isSameInstanceAs(items[index])
+        }
+    }
+
     // ---- the queue that is already loaded is the list that was tapped ------------------------------
 
     @Test
@@ -58,6 +71,16 @@ class QueueLoadPlanningTest {
     fun `a song outside the window is not found, and the caller rebuilds`() {
         val window = listOf("40", "41", "42", "43")
         assertThat(LoadedQueueReuse.indexInWindow(window.size, { window.getOrNull(it) }, "3919")).isNull()
+    }
+
+    @Test
+    fun `a reselected song is mapped correctly while the rest of that queue attaches`() {
+        val plan = QueueLoadPlan.of(size = 5_305, startIndex = 40)
+        assertThat(plan.attachedIndex(42, 26)).isEqualTo(7)
+        assertThat(plan.attachedIndex(70, 26)).isNull()
+        assertThat(plan.attachedIndex(42, 61)).isEqualTo(42)
+        assertThat(plan.attachedIndex(70, 61)).isNull()
+        assertThat(plan.attachedIndex(70, 5_305)).isEqualTo(70)
     }
 
     // ---- loading a queue: two publications, not twenty-six ------------------------------------------

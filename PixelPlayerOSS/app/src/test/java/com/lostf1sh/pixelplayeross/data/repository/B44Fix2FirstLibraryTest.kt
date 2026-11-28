@@ -31,6 +31,44 @@ class B44Fix2FirstLibraryTest {
     private class Presented<T : Any> : PagingDataPresenter<T>(Dispatchers.Unconfined) {
         override suspend fun presentPagingDataEvent(event: PagingDataEvent<T>) = Unit
     }
+
+    @Test fun `a cancelled library ID read cannot hold the next playback request`(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = mockk<UserPreferencesRepository>(relaxed = true)
+        every { prefs.allowedDirectoriesFlow } returns flowOf(emptySet())
+        every { prefs.blockedDirectoriesFlow } returns flowOf(emptySet())
+        val dao = mockk<MusicDao>()
+        val readStarted = CompletableDeferred<Unit>()
+        val readCancelled = CompletableDeferred<Unit>()
+        coEvery { dao.getSongIdsSorted(any(), any(), any(), any()) } coAnswers {
+            if (readStarted.complete(Unit)) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    readCancelled.complete(Unit)
+                }
+            }
+            listOf(7L, 3L)
+        }
+        val music = MusicRepositoryImpl(app, prefs, mockk(relaxed = true), mockk(relaxed = true), dao,
+            mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            mockk(relaxed = true), com.lostf1sh.pixelplayeross.data.stats.LibraryChangeSignal())
+        try {
+            withTimeout(5_000) {
+                val previous = launch { music.getSongIdsSorted(SortOption.SongTitleAZ, StorageFilter.ALL) }
+                readStarted.await()
+                previous.cancelAndJoin()
+                readCancelled.await()
+                assertThat(music.getSongIdsSorted(SortOption.SongTitleAZ, StorageFilter.ALL))
+                    .containsExactly(7L, 3L).inOrder()
+            }
+        } finally {
+            val repositoryScope = music.javaClass.getDeclaredField("repositoryScope")
+            repositoryScope.isAccessible = true
+            (repositoryScope.get(music) as CoroutineScope).coroutineContext.job.cancelAndJoin()
+        }
+    }
+
     @Test fun `first permission folders and sync immediately populate Library pages and state`(): Unit = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -54,10 +92,11 @@ class B44Fix2FirstLibraryTest {
         every { prefs.foldersSourceFlow } returns flowOf(FolderSource.INTERNAL)
         val songRepo = MediaStoreSongRepository(app, mockk<MediaStoreObserver>(relaxed = true), db.favoritesDao(), dao, prefs)
         val music = MusicRepositoryImpl(app, prefs, mockk(relaxed = true), db.searchHistoryDao(), dao,
-            mockk(relaxed = true), songRepo, db.favoritesDao(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+            mockk(relaxed = true), songRepo, db.favoritesDao(), mockk(relaxed = true), mockk(relaxed = true),
+            com.lostf1sh.pixelplayeross.data.stats.LibraryChangeSignal(), db)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val holder = LibraryStateHolder(music, prefs, emptyGenreImagery())
-        holder.initialize(scope)
+        val holder = LibraryStateHolder(music, prefs, emptyGenreImagery(), scope)
+        holder.initialize()
         holder.startObservingLibraryData()
         val songs = Presented<Song>()
         val albums = Presented<Album>()
@@ -101,6 +140,35 @@ class B44Fix2FirstLibraryTest {
             assertThat(songs.snapshot().items.map { it.id }).containsExactly("1", "2", "3", "4", "5", "6")
             assertThat(albums.snapshot().items).hasSize(1)
             assertThat(holder.allSongs.value).hasSize(6)
+            assertThat(music.getSongsByIdsOnce(listOf("6", "missing", "2", "6")).map { it.id })
+                .containsExactly("6", "2", "6").inOrder()
+
+            suspend fun orderedIds() = music.getSongIdsSorted(SortOption.SongTitleAZ, StorageFilter.ALL)
+            var cached = orderedIds()
+            withTimeout(5_000) {
+                while (true) {
+                    val current = orderedIds()
+                    if (current === cached && current.size == 6) break
+                    cached = current
+                    delay(10)
+                }
+            }
+            dao.deleteSongsByIds(listOf(6L))
+            withTimeout(5_000) {
+                while (orderedIds().size != 5) delay(10)
+            }
+            assertThat(orderedIds()).containsExactly(1L, 2L, 3L, 4L, 5L).inOrder()
+
+            holder.awaitSelectionLoaded()
+            holder.sortSongs(SortOption.SongTitleZA)
+            holder.initialize() // A second player screen shares the live selection.
+            withTimeout(5_000) {
+                while (songs.snapshot().items.map { it.id } != listOf("5", "4", "3", "2", "1")) delay(10)
+            }
+            assertThat(holder.currentSongSortOption.value).isEqualTo(SortOption.SongTitleZA)
+            assertThat(music.getSongIdsSorted(holder.currentSongSortOption.value, StorageFilter.ALL))
+                .containsExactly(5L, 4L, 3L, 2L, 1L).inOrder()
+            coVerify(exactly = 1) { prefs.setSongsSortOption(SortOption.SongTitleZA.storageKey) }
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
             val repositoryScope = music.javaClass.getDeclaredField("repositoryScope")

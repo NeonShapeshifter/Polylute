@@ -147,6 +147,7 @@ internal fun UnifiedPlayerQueueLayer(
         onOpenQueue = onOpenQueue,
         configurationResetKey = configurationResetKey,
         currentPlaybackQueue = currentPlaybackQueue,
+        nextQueueItem = playerViewModel.nextQueueItem,
         currentQueueSourceName = currentQueueSourceName,
         currentMediaItemIndex = currentMediaItemIndex,
         infrequentPlayerState = infrequentPlayerState,

@@ -105,4 +105,19 @@ class PlaybackRenderContractTest {
         assertThat(slider).contains("if (!enabled || isInteracting)")
         assertThat(slider).contains("renderedNormalizedProgress.floatValue = target")
     }
+
+    // --- render layer isolation ------------------------------------------------------------------
+
+    @Test
+    fun `animated row and mini-player indicators isolate their draw phases in graphicsLayer`() {
+        val miniSeek = source("presentation/components/scoped/MiniPlayerSeek.kt")
+        val scrollBar = source("presentation/components/ExpressiveScrollBar.kt")
+        val backdrop = source("ui/glass/CoverGlassBackdrop.kt")
+
+        assertThat(eqIcon).contains("Canvas(modifier = modifier.graphicsLayer())")
+        assertThat(miniSeek).contains(".graphicsLayer()\n            .drawBehind")
+        assertThat(scrollBar).contains(".graphicsLayer { alpha = thumbAlphaState.value }")
+        assertThat(backdrop).contains("Box(modifier.fillMaxSize().graphicsLayer().drawBehind")
+        assertThat(marquee).contains(".drawWithCache {")
+    }
 }

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import com.lostf1sh.pixelplayeross.data.observer.MediaStoreObserver
+import com.lostf1sh.pixelplayeross.data.service.PlaybackActivityTracker
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Job
@@ -91,6 +92,7 @@ class SyncManager @Inject constructor(
         cooldownMs = FOREGROUND_SYNC_COOLDOWN_MS,
         now = System::currentTimeMillis,
         initialSetupDone = { userPreferencesRepository.initialSetupDoneFlow.first() },
+        isPlaybackActive = { PlaybackActivityTracker.isPlaybackActive },
         enqueueIncrementalSync = {
             enqueueSyncWork(
                 request = SyncWorker.incrementalSyncWork(runMaintenance = false),
@@ -116,9 +118,13 @@ class SyncManager @Inject constructor(
     val syncState: Flow<SyncState> =
         workManager.getWorkInfosForUniqueWorkFlow(SyncWorker.WORK_NAME)
             .combine(currentSyncWorkId) { workInfos, requestedId ->
+                val playbackActive = PlaybackActivityTracker.isPlaybackActive
                 SyncState(
-                    isSyncing = isSyncingOf(workInfos),
-                    progress = foregroundSyncProgress(trackForegroundSyncWork(workInfos, requestedId)),
+                    isSyncing = isSyncingOf(workInfos, playbackActive = playbackActive),
+                    progress = foregroundSyncProgress(
+                        trackForegroundSyncWork(workInfos, requestedId),
+                        playbackActive = playbackActive,
+                    ),
                 )
             }
             .distinctUntilChanged()
@@ -379,10 +385,23 @@ class SyncManager @Inject constructor(
     }
 }
 
+private fun WorkInfo.isDeferredAutomaticSync(playbackActive: Boolean): Boolean {
+    if (!playbackActive) return false
+    if (SyncWorker.TAG_AUTOMATIC_DEFERRABLE !in tags) return false
+    if (runAttemptCount >= SyncWorker.MAX_PLAYBACK_DEFERRALS) return false
+    return when (state) {
+        WorkInfo.State.ENQUEUED -> true
+        WorkInfo.State.RUNNING -> progress.getInt(SyncWorker.PROGRESS_PHASE, 0) == SyncProgress.SyncPhase.IDLE.ordinal
+        else -> false
+    }
+}
+
 /** Whether a library sync is running or about to: any run in progress, or a request that has not started its first attempt. */
-internal fun isSyncingOf(workInfos: List<WorkInfo>): Boolean {
-    val isRunning = workInfos.any { it.state == WorkInfo.State.RUNNING }
-    val isFreshlyEnqueued = workInfos.any { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0 }
+internal fun isSyncingOf(workInfos: List<WorkInfo>, playbackActive: Boolean = false): Boolean {
+    val isRunning = workInfos.any { it.state == WorkInfo.State.RUNNING && !it.isDeferredAutomaticSync(playbackActive) }
+    val isFreshlyEnqueued = workInfos.any {
+        it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0 && !it.isDeferredAutomaticSync(playbackActive)
+    }
     return isRunning || isFreshlyEnqueued
 }
 
@@ -394,22 +413,27 @@ internal fun selectForegroundSyncWork(workInfos: List<WorkInfo>, requestedId: UU
     return workInfos.firstOrNull { !it.state.isFinished } ?: requested
 }
 
-internal fun foregroundSyncProgress(work: WorkInfo?): SyncProgress = when (work?.state) {
-    WorkInfo.State.RUNNING -> SyncProgress(
-        isRunning = true,
-        currentCount = work.progress.getInt(SyncWorker.PROGRESS_CURRENT, 0),
-        totalCount = work.progress.getInt(SyncWorker.PROGRESS_TOTAL, 0),
-        phase = SyncProgress.SyncPhase.entries.getOrNull(
-            work.progress.getInt(SyncWorker.PROGRESS_PHASE, 0)
-        ) ?: SyncProgress.SyncPhase.IDLE,
-    )
-    WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> SyncProgress(isRunning = work.runAttemptCount == 0)
-    WorkInfo.State.SUCCEEDED -> {
-        val intCount = work.outputData.getInt(SyncWorker.OUTPUT_TOTAL_SONGS, -1)
-        val total = if (intCount >= 0) intCount else work.outputData
-            .getLong(SyncWorker.OUTPUT_TOTAL_SONGS, 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
-        SyncProgress(currentCount = total, totalCount = total, isCompleted = true,
-            phase = SyncProgress.SyncPhase.COMPLETING)
+internal fun foregroundSyncProgress(work: WorkInfo?, playbackActive: Boolean = false): SyncProgress {
+    if (work != null && work.isDeferredAutomaticSync(playbackActive)) {
+        return SyncProgress()
     }
-    else -> SyncProgress()
+    return when (work?.state) {
+        WorkInfo.State.RUNNING -> SyncProgress(
+            isRunning = true,
+            currentCount = work.progress.getInt(SyncWorker.PROGRESS_CURRENT, 0),
+            totalCount = work.progress.getInt(SyncWorker.PROGRESS_TOTAL, 0),
+            phase = SyncProgress.SyncPhase.entries.getOrNull(
+                work.progress.getInt(SyncWorker.PROGRESS_PHASE, 0)
+            ) ?: SyncProgress.SyncPhase.IDLE,
+        )
+        WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> SyncProgress(isRunning = work.runAttemptCount == 0)
+        WorkInfo.State.SUCCEEDED -> {
+            val intCount = work.outputData.getInt(SyncWorker.OUTPUT_TOTAL_SONGS, -1)
+            val total = if (intCount >= 0) intCount else work.outputData
+                .getLong(SyncWorker.OUTPUT_TOTAL_SONGS, 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            SyncProgress(currentCount = total, totalCount = total, isCompleted = true,
+                phase = SyncProgress.SyncPhase.COMPLETING)
+        }
+        else -> SyncProgress()
+    }
 }

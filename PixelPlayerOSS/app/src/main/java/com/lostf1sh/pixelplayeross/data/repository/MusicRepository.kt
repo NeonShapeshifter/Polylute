@@ -12,6 +12,7 @@ import com.lostf1sh.pixelplayeross.data.model.SearchHistoryItem
 import com.lostf1sh.pixelplayeross.data.model.SearchResultItem
 import com.lostf1sh.pixelplayeross.data.model.Song
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 interface MusicRepository {
     /**
@@ -210,6 +211,9 @@ interface MusicRepository {
      * @return Flow that emits a list of Song objects matching the IDs, in the same order.
      */
     fun getSongsByIds(songIds: List<String>): Flow<List<Song>>
+
+    /** Reads a snapshot for playback, preserving the requested ID order. */
+    suspend fun getSongsByIdsOnce(songIds: List<String>): List<Song> = getSongsByIds(songIds).first()
 
     /**
      * Returns a song by its file path.

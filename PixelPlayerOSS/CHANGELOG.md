@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.2
+
+- **Smoother everywhere.** Hidden screens no longer redraw in the background: the Queue sheet, the full player and the neighbouring Albums tab stay idle until you open them, so scrolling and pressing Shuffle or Random on a big library no longer stutter.
+- **Faster queues.** Shuffling or playing a large library builds the queue off the main thread, reuses the shuffled order when nothing changed, and ignores duplicate presses while a queue is loading. Restoring the queue at start is quicker.
+- **Search.** Results are ranked across title, artist, album and folder, and search stays responsive on large libraries.
+- **Library and folders.** Folder trees, library scans and album ordering do less work, and the folder tree is only rebuilt when it really changed.
+- **Lyrics.** The lyrics modes are simpler, and synced lyrics redraw only the line that changes.
+- **Dedicated mode.** Fixed the wake handoff and the keyguard suppression timeout.
+- **Memory.** Album-colour extraction cancels work nobody needs any more, and caches are bounded.
+
 ## 1.4.1
 
 - **Bluetooth and the phone speaker.** Play no longer waits 10 seconds and stays paused with "The DAC did not come back in time" when no USB DAC is connected. "Share the DAC with other apps" (on by default in App mode) now only lets go of a DAC that is actually there.

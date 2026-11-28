@@ -15,8 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -32,6 +30,12 @@ import kotlinx.coroutines.FlowPreview
 
 /** How long a typed query rests before it is searched (and before the genre section reads it): one debounce for both (B33-U5). */
 internal const val SEARCH_DEBOUNCE_MS = 300L
+
+data class SearchResponse(
+    val query: String,
+    val filter: SearchFilterType,
+    val results: ImmutableList<SearchResultItem>,
+)
 
 /**
  * Manages search state and operations.
@@ -58,11 +62,12 @@ class SearchStateHolder @Inject constructor(
 ) {
     private data class SearchRequest(
         val query: String,
+        val filter: SearchFilterType,
         val requestId: Long,
     )
 
-    private val _searchResults = MutableStateFlow<ImmutableList<SearchResultItem>>(persistentListOf())
-    val searchResults = _searchResults.asStateFlow()
+    private val _searchResponse = MutableStateFlow<SearchResponse?>(null)
+    val searchResponse = _searchResponse.asStateFlow()
 
     private val _selectedSearchFilter = MutableStateFlow(SearchFilterType.ALL)
     val selectedSearchFilter = _selectedSearchFilter.asStateFlow()
@@ -70,10 +75,7 @@ class SearchStateHolder @Inject constructor(
     private val _searchHistory = MutableStateFlow<ImmutableList<SearchHistoryItem>>(persistentListOf())
     val searchHistory = _searchHistory.asStateFlow()
 
-    private val searchRequests = MutableSharedFlow<SearchRequest>(
-        extraBufferCapacity = 1,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
-    )
+    private val searchRequests = MutableStateFlow(SearchRequest("", SearchFilterType.ALL, 0L))
     private val latestSearchRequestId = AtomicLong(0L)
 
     private var searchJob: Job? = null
@@ -84,29 +86,22 @@ class SearchStateHolder @Inject constructor(
      * cleared simply re-arms the same subscription.
      */
     fun initialize() {
-        observeSearchRequests()
+        if (searchJob?.isActive != true) observeSearchRequests()
     }
 
     @OptIn(FlowPreview::class)
     private fun observeSearchRequests() {
-        searchJob?.cancel()
         searchJob = appScope.launch {
             searchRequests
                 .debounce(SEARCH_DEBOUNCE_MS)
                 .collectLatest { request ->
                     val normalizedQuery = request.query
 
-                    if (normalizedQuery.isBlank()) {
-                        if (_searchResults.value.isNotEmpty()) {
-                            _searchResults.value = persistentListOf()
-                        }
-                        return@collectLatest
-                    }
+                    if (normalizedQuery.isBlank()) return@collectLatest
 
                     try {
-                        val currentFilter = _selectedSearchFilter.value
                         val needle = TextFold.fold(normalizedQuery)
-                        musicRepository.searchAll(normalizedQuery, currentFilter).collect { resultsList ->
+                        musicRepository.searchAll(normalizedQuery, request.filter).collect { resultsList ->
                             val sortedResults = withContext(Dispatchers.Default) {
                                 resultsList.sortedWith(
                                     compareBy<SearchResultItem> { it.typeOrder() }
@@ -119,16 +114,14 @@ class SearchStateHolder @Inject constructor(
                                 return@collect
                             }
 
-                            val immutableResults = sortedResults.toImmutableList()
-                            if (_searchResults.value != immutableResults) {
-                                _searchResults.value = immutableResults
-                            }
+                            _searchResponse.value = SearchResponse(normalizedQuery, request.filter, sortedResults.toImmutableList())
                         }
-                    } catch (_: CancellationException) {
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (e: Exception) {
                         if (request.requestId == latestSearchRequestId.get()) {
                             Timber.e(e, "Error performing search for query: $normalizedQuery")
-                            _searchResults.value = persistentListOf()
+                            _searchResponse.value = SearchResponse(normalizedQuery, request.filter, persistentListOf())
                         }
                     }
                 }
@@ -169,16 +162,13 @@ class SearchStateHolder @Inject constructor(
 
     fun performSearch(query: String) {
         val normalizedQuery = query.trim()
-
+        val filter = _selectedSearchFilter.value
+        val previous = searchRequests.value
         val requestId = latestSearchRequestId.incrementAndGet()
-
-        if (normalizedQuery.isBlank()) {
-            if (_searchResults.value.isNotEmpty()) {
-                _searchResults.value = persistentListOf()
-            }
+        if (previous.query != normalizedQuery || previous.filter != filter) {
+            _searchResponse.value = null
         }
-
-        searchRequests.tryEmit(SearchRequest(normalizedQuery, requestId))
+        searchRequests.value = SearchRequest(normalizedQuery, filter, requestId)
     }
 
     fun deleteSearchHistoryItem(query: String) {

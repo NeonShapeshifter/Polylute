@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -200,7 +201,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.DapBottomNavContent(
             Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = true)
-                .padding(contentPadding)
                 .padding(horizontal = DapSpacing.SectionGap)
                 .selectableGroup(),
             horizontalArrangement = Arrangement.SpaceAround,
@@ -213,11 +213,14 @@ private fun androidx.compose.foundation.layout.ColumnScope.DapBottomNavContent(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .clip(RoundedCornerShape(DapRadius.Surface))
                         .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab) { onSelect(index) }
                         .semantics { contentDescription = label }
+                        .padding(contentPadding)
                         .padding(vertical = DapSpacing.Sm),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     DapIcon(
                         kind = item.icon,

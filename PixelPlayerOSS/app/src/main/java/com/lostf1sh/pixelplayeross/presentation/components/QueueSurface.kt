@@ -14,7 +14,8 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import com.lostf1sh.pixelplayeross.presentation.components.player.LocalPlayerPageSignal
 import com.lostf1sh.pixelplayeross.presentation.components.player.QueueFoldedStrip
-import com.lostf1sh.pixelplayeross.presentation.components.player.upNextSong
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.MediaItem
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.ColorScheme
@@ -31,7 +32,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import com.lostf1sh.pixelplayeross.data.model.Song
+import kotlinx.coroutines.flow.StateFlow
 import com.lostf1sh.pixelplayeross.presentation.components.scoped.rememberHeldWhile
+import com.lostf1sh.pixelplayeross.presentation.lockscreen.FreezeWhileCovered
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerViewModel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlaylistViewModel
@@ -96,6 +99,7 @@ internal fun QueueSurface(
     /** B29-fix1 F7: the cover's accent (null with no cover, or the player colour set to neutral): what the current row wears. */
     albumAccent: Color? = null,
     currentPlaybackQueue: ImmutableList<Song>,
+    nextQueueItem: StateFlow<MediaItem?>,
     currentQueueSourceName: String,
     currentMediaItemIndex: Int,
     infrequentPlayerState: StablePlayerState,
@@ -159,10 +163,6 @@ internal fun QueueSurface(
         // a sheet with no folded state (the landscape player) is just the sheet: always "open" to its own header
         if (folded) ({ QueueFold.progress(queueSheetOffset.value, hiddenOffsetState.value) }) else ({ 1f })
     }
-    val nextSong = remember(currentPlaybackQueue, infrequentPlayerState.currentMediaItemIndex, infrequentPlayerState.repeatMode) {
-        upNextSong(currentPlaybackQueue, infrequentPlayerState.currentMediaItemIndex, infrequentPlayerState.repeatMode)
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         if (queueScrimAlpha > 0f) {
             Box(
@@ -186,8 +186,11 @@ internal fun QueueSurface(
             // sheet is hidden (it is retained composed, and a song change must not recompose its rows), the app's with no cover.
             val appAccent = LocalDapAccent.current
             val queueAccent = rememberHeldWhile(!visible, albumAccent) ?: appAccent
+            val heldAlbumColorScheme = rememberHeldWhile(!visible, albumColorScheme)
+            val heldQueue = rememberHeldWhile(!visible, currentPlaybackQueue)
+            val heldQueueSourceName = rememberHeldWhile(!visible, currentQueueSourceName)
             MaterialTheme(
-                colorScheme = albumColorScheme,
+                colorScheme = heldAlbumColorScheme,
                 typography = MaterialTheme.typography,
                 shapes = MaterialTheme.shapes
             ) {
@@ -201,50 +204,60 @@ internal fun QueueSurface(
                         }
                         .onGloballyPositioned { coordinates -> measuredHeightPx.floatValue = coordinates.size.height.toFloat() }
                   ) {
-                    QueueBottomSheet(
-                        viewModel = playerViewModel,
-                        playlistViewModel = playlistViewModel,
-                        settingsViewModel = settingsViewModel,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            // folded, only the strip below is for a screen reader; the rows under it are off-screen
-                            .then(if (folded && !visible) Modifier.semantics { hideFromAccessibility() } else Modifier),
-                        foldProgress = foldProgress,
-                        onOpenFolded = onOpenQueue,
-                        queue = currentPlaybackQueue,
-                        currentQueueSourceName = currentQueueSourceName,
-                        currentSongId = song.currentSongId,
-                        currentMediaItemIndex = song.currentMediaItemIndex,
-                        isVisible = visible,
-                        isPlaying = song.isPlaying,
-                        onDismiss = onDismissQueue,
-                        onSongInfoClick = onSongInfoClick,
-                        onPlaySong = onPlaySong,
-                        onRemoveSong = onRemoveSong,
-                        onReorder = onReorder,
-                        repeatMode = song.repeatMode,
-                        isShuffleOn = song.isShuffleOn,
-                        onToggleRepeat = onToggleRepeat,
-                        onToggleShuffle = onToggleShuffle,
-                        onClearQueue = onClearQueue,
-                        activeTimerValueDisplay = activeTimerValueDisplay,
-                        activeTimerDurationMinutes = activeTimerDurationMinutes,
-                        playCount = playCount,
-                        isEndOfTrackTimerActive = isEndOfTrackTimerActive,
-                        onSetPredefinedTimer = onSetPredefinedTimer,
-                        onSetEndOfTrackTimer = onSetEndOfTrackTimer,
-                        onOpenCustomTimePicker = onOpenCustomTimePicker,
-                        onCancelTimer = onCancelTimer,
-                        onCancelCountedPlay = onCancelCountedPlay,
-                        onPlayCounter = onPlayCounter,
-                        onRequestSaveAsPlaylist = onRequestSaveAsPlaylist,
-                        onQueueDragStart = onQueueDragStart,
-                        onQueueDrag = onQueueDrag,
-                        onQueueRelease = onQueueRelease
-                    )
+                    if (visible || folded) {
+                        FreezeWhileCovered(
+                            frozen = !visible,
+                            hidden = false,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            QueueBottomSheet(
+                                viewModel = playerViewModel,
+                                playlistViewModel = playlistViewModel,
+                                settingsViewModel = settingsViewModel,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    // folded, only the strip below is for a screen reader; the rows under it are off-screen
+                                    .then(if (folded && !visible) Modifier.semantics { hideFromAccessibility() } else Modifier),
+                                foldProgress = foldProgress,
+                                onOpenFolded = onOpenQueue,
+                                queue = heldQueue,
+                                currentQueueSourceName = heldQueueSourceName,
+                                currentSongId = song.currentSongId,
+                                currentMediaItemIndex = song.currentMediaItemIndex,
+                                isVisible = visible,
+                                isPlaying = song.isPlaying,
+                                onDismiss = onDismissQueue,
+                                onSongInfoClick = onSongInfoClick,
+                                onPlaySong = onPlaySong,
+                                onRemoveSong = onRemoveSong,
+                                onReorder = onReorder,
+                                repeatMode = song.repeatMode,
+                                isShuffleOn = song.isShuffleOn,
+                                onToggleRepeat = onToggleRepeat,
+                                onToggleShuffle = onToggleShuffle,
+                                onClearQueue = onClearQueue,
+                                activeTimerValueDisplay = activeTimerValueDisplay,
+                                activeTimerDurationMinutes = activeTimerDurationMinutes,
+                                playCount = playCount,
+                                isEndOfTrackTimerActive = isEndOfTrackTimerActive,
+                                onSetPredefinedTimer = onSetPredefinedTimer,
+                                onSetEndOfTrackTimer = onSetEndOfTrackTimer,
+                                onOpenCustomTimePicker = onOpenCustomTimePicker,
+                                onCancelTimer = onCancelTimer,
+                                onCancelCountedPlay = onCancelCountedPlay,
+                                onPlayCounter = onPlayCounter,
+                                onRequestSaveAsPlaylist = onRequestSaveAsPlaylist,
+                                onQueueDragStart = onQueueDragStart,
+                                onQueueDrag = onQueueDrag,
+                                onQueueRelease = onQueueRelease,
+                                deferListWhileHidden = true,
+                            )
+                        }
+                    }
                     if (folded) {
+                        val nextItem by nextQueueItem.collectAsStateWithLifecycle()
                         QueueFoldedStrip(
-                            next = nextSong,
+                            next = nextItem,
                             interactive = !visible,
                             onOpen = onOpenQueue,
                             onLyrics = { pageSignal?.openLyrics?.invoke() },

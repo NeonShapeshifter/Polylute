@@ -159,6 +159,9 @@ class ScreenOffOverrideBoundaryTest {
         // The flags are not set anywhere else: they are not a permanent property of the window.
         assertThat(Regex("""setShowWhenLocked\(""").findAll(activity).count()).isEqualTo(1)
         assertThat(Regex("""setTurnScreenOn\(""").findAll(activity).count()).isEqualTo(1)
+        val wakeHost = source("presentation/lockscreen/DapLockScreenHost.kt")
+        assertThat(wakeHost).doesNotContain("setShowWhenLocked(")
+        assertThat(wakeHost).doesNotContain("setTurnScreenOn(")
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.lostf1sh.pixelplayeross.presentation.components.player
 
+import com.lostf1sh.pixelplayeross.presentation.components.queuePreviewFixture
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.background
@@ -199,6 +200,7 @@ open class B43PlayerRedesignTest {
             Box(Modifier.fillMaxSize().background(Dap.background)) {
                 CompositionLocalProvider(LocalMaterialTheme provides darkColorScheme()) { FullPlayerScreen(uiState(songs, index, repeat), actions) }
                 QueueSurface(
+                    nextQueueItem = queuePreviewFixture(songs, index, repeat),
                     composed = true, visible = state.showQueueSheet, playerViewModel = playerViewModel, albumColorScheme = darkColorScheme(),
                     queueScrimAlpha = 0f, queueSheetOffset = state.queueSheetOffset, queueHiddenOffsetPx = state.queueHiddenOffsetPx,
                     queueSheetHeightPx = state.queueSheetHeightPx, onQueueSheetHeightPxChange = state.onQueueSheetHeightPxChange,

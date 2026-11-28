@@ -951,17 +951,18 @@ fun SyncedLyricsList(
     footer: LazyListScope.() -> Unit = {}
 ) {
     val density = LocalDensity.current
-    val playbackPosition by playbackPositionFlow.collectAsStateWithLifecycle()
-    val position = remember(playbackPosition, lyricsSyncOffset, positionOverrideMs) {
-        positionOverrideMs ?: (playbackPosition + lyricsSyncOffset).coerceAtLeast(0L)
-    }
+    val playbackPositionState = playbackPositionFlow.collectAsStateWithLifecycle()
+    val syncOffsetState = rememberUpdatedState(lyricsSyncOffset)
+    val positionOverrideState = rememberUpdatedState(positionOverrideMs)
     val isPreviewSeeking = positionOverrideMs != null
-    // The lines read the position through this, inside their derivedStateOf (AUD-113).
-    val positionState = rememberUpdatedState(position)
-    val positionProvider = remember { { positionState.value } }
-    val currentLineIndex by remember(position, lines) {
+    // The lines and currentLineIndex read the position through this inside derivedStateOf,
+    // so 4 Hz position ticks do not recompose SyncedLyricsList or its LazyColumn (B83-A).
+    val positionProvider = remember(playbackPositionState) {
+        { positionOverrideState.value ?: (playbackPositionState.value + syncOffsetState.value).coerceAtLeast(0L) }
+    }
+    val currentLineIndex by remember(lines, positionProvider) {
         derivedStateOf {
-            resolveCurrentLineIndex(lines = lines, position = position)
+            resolveCurrentLineIndex(lines = lines, position = positionProvider())
         }
     }
     var hasAlignedInitialLine by remember(lines) { mutableStateOf(false) }

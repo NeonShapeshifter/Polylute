@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.sin
@@ -87,7 +88,9 @@ fun PlayingEqIcon(
     val speeds = remember(bars) { List(bars) { (it + 1).toFloat() } }
     val shifts = remember(bars) { List(bars) { i -> i * 0.9f } }
 
-    Canvas(modifier = modifier) {
+    // Isolate the 8 Hz equalizer redraw to its own RenderNode so ticks do not invalidate
+    // the enclosing song row (thumbnail, title, and action icon).
+    Canvas(modifier = modifier.graphicsLayer()) {
         val phase = phaseAnim
         val wander = wanderAnim
         val w = size.width

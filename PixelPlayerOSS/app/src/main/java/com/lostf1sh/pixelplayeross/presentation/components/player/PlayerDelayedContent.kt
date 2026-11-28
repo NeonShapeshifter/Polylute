@@ -37,6 +37,22 @@ internal fun DelayedContent(
     placeholder: @Composable () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val baseAlphaProvider = remember(normalStartThreshold, expansionFractionProvider) {
+        {
+            ((expansionFractionProvider().coerceIn(0f, 1f) - normalStartThreshold) /
+                (1f - normalStartThreshold).coerceAtLeast(0.001f))
+                .coerceIn(0f, 1f)
+        }
+    }
+    if (!shouldDelay) {
+        Box(
+            modifier = sharedBoundsModifier.graphicsLayer { alpha = baseAlphaProvider() }
+        ) {
+            content()
+        }
+        return
+    }
+
     val appearThreshold = delayAppearThreshold.coerceIn(0f, 1f)
     val closeThreshold = delayCloseThreshold.coerceIn(0f, 1f)
     var isDelayGateOpen by remember(shouldDelay) { mutableStateOf(!shouldDelay) }
@@ -51,11 +67,6 @@ internal fun DelayedContent(
         isExpandedOverride,
         expansionFractionProvider
     ) {
-        if (!shouldDelay) {
-            isDelayGateOpen = true
-            return@LaunchedEffect
-        }
-
         if (switchOnDragRelease) {
             if (isSheetDragGestureActive) {
                 return@LaunchedEffect
@@ -120,13 +131,6 @@ internal fun DelayedContent(
         }
     }
 
-    val baseAlphaProvider = remember(normalStartThreshold, expansionFractionProvider) {
-        {
-            ((expansionFractionProvider().coerceIn(0f, 1f) - normalStartThreshold) /
-                (1f - normalStartThreshold).coerceAtLeast(0.001f))
-                .coerceIn(0f, 1f)
-        }
-    }
     val contentBlendAlpha by animateFloatAsState(
         targetValue = if (isDelayGateOpen) 1f else 0f,
         animationSpec = if (isDelayGateOpen) DapMotion.content() else DapMotion.contentExit(),
@@ -138,32 +142,24 @@ internal fun DelayedContent(
         label = "DelayedPlaceholderBlendAlpha"
     )
 
-    if (shouldDelay) {
-        Box(modifier = sharedBoundsModifier) {
-            val shouldComposeContent = isDelayGateOpen
+    Box(modifier = sharedBoundsModifier) {
+        val shouldComposeContent = isDelayGateOpen
 
-            if (shouldComposeContent) {
-                Box(
-                    modifier = Modifier.graphicsLayer {
-                        alpha = contentBlendAlpha * baseAlphaProvider()
-                    }
-                ) {
-                    content()
+        if (shouldComposeContent) {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    alpha = contentBlendAlpha * baseAlphaProvider()
                 }
-            }
-            if (showPlaceholders && placeholderBlendAlpha > 0.001f) {
-                Box(
-                    modifier = Modifier.graphicsLayer { alpha = placeholderBlendAlpha }
-                ) {
-                    placeholder()
-                }
+            ) {
+                content()
             }
         }
-    } else {
-        Box(
-            modifier = sharedBoundsModifier.graphicsLayer { alpha = baseAlphaProvider() }
-        ) {
-            content()
+        if (showPlaceholders && placeholderBlendAlpha > 0.001f) {
+            Box(
+                modifier = Modifier.graphicsLayer { alpha = placeholderBlendAlpha }
+            ) {
+                placeholder()
+            }
         }
     }
 }

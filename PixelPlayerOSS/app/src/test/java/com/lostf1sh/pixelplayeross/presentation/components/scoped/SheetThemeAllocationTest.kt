@@ -92,7 +92,7 @@ class SheetThemeAllocationTest {
         oneTrackChange { rememberBatchAnimatedColorScheme(it, animate = true) }
         oneTrackChange { rememberBatchAnimatedColorScheme(it, animate = false) }
 
-        // animate = true is the function as it was: the spring, a new ColorScheme every frame.
+        // A visible crossfade creates a ColorScheme per frame until the transition settles.
         val before = oneTrackChange { rememberBatchAnimatedColorScheme(it, animate = true) }
         val after = oneTrackChange { rememberBatchAnimatedColorScheme(it, animate = false) }
         // What the harness itself costs (95 pumped frames of coroutine and recomposer traffic), so the
@@ -105,8 +105,8 @@ class SheetThemeAllocationTest {
             "settled recompositions=${after.recompositions} allocatedKB=${after.allocatedBytes / 1024} (net ${afterNet / 1024}) | " +
             "harness floor allocatedKB=${floor.allocatedBytes / 1024}")
 
-        // Measured before the change on the unmodified function: 31 recompositions.
-        assertThat(before.recompositions).isAtLeast(20)
+        assertThat(before.recompositions).isAtLeast(5)
+        assertThat(before.recompositions).isAtMost(11)
         assertThat(after.recompositions).isAtMost(2)
         assertThat(afterNet).isLessThan(beforeNet / 4)
     }

@@ -70,4 +70,22 @@ class LockDismissPolicyTest {
         // nothing would be drawn over a held app
         assertThat(WakeCycleCover.covers(WakeCycleState.VISIBLE, hasSong = false)).isFalse()
     }
+
+    @Test
+    fun `only a focused interactive wait expires at the handoff deadline`() {
+        val waiting = WakeCycleState.WAITING_FOR_KEYGUARD
+        val wake = WakeKeyguardState(
+            keyguardLocked = true, deviceSecure = false, deviceLocked = false,
+            systemKeyguardSuppressed = false, screenInteractive = true, windowFocused = true,
+        )
+        val wokeAt = 1_000L
+        val deadline = wokeAt + WakeCycleCover.HANDOFF_GRACE_MS
+        assertThat(WakeCycleCover.shouldAbandonWaiting(waiting, wake, wokeAt, deadline - 1)).isFalse()
+        assertThat(WakeCycleCover.shouldAbandonWaiting(waiting, wake, wokeAt, deadline)).isTrue()
+        assertThat(WakeCycleCover.shouldAbandonWaiting(waiting, wake.copy(windowFocused = false), wokeAt, deadline))
+            .isFalse()
+        assertThat(WakeCycleCover.shouldAbandonWaiting(waiting, wake.copy(screenInteractive = false), wokeAt, deadline))
+            .isFalse()
+        assertThat(WakeCycleCover.shouldAbandonWaiting(WakeCycleState.ARMED, wake, wokeAt, deadline)).isFalse()
+    }
 }

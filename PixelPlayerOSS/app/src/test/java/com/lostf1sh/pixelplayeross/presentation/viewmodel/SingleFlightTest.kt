@@ -1,18 +1,24 @@
 package com.lostf1sh.pixelplayeross.presentation.viewmodel
 
 import com.google.common.truth.Truth.assertThat
+import com.lostf1sh.pixelplayeross.utils.SingleFlight
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
 /** B29-L11: one extraction per cover, however many ask for it at once. */
@@ -51,6 +57,34 @@ class SingleFlightTest {
         assertThat(second.await()).isEqualTo("palette")
         first.join()
         assertThat(runs.get()).isEqualTo(1)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `cover work is cancelled only after all its callers leave`() = runTest {
+        val flight = SingleFlight<String, String>(backgroundScope, cancelWhenUnused = true)
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val first = launch {
+            flight.run("old") {
+                started.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    stopped.complete(Unit)
+                }
+            }
+        }
+        started.await()
+        val second = launch { flight.run("old") { error("already in flight") } }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+        assertThat(stopped.isCompleted).isFalse()
+        second.cancel()
+        stopped.await()
+        assertThat(flight.inFlight).isEqualTo(0)
+        assertThat(flight.run("new") { "current palette" }).isEqualTo("current palette")
     }
 
     @Test

@@ -83,6 +83,89 @@ object SearchRelevance {
             else -> NO_MATCH
         }
     }
+
+    internal const val NO_MATCH_FIELDS = Int.MAX_VALUE
+    private const val CROSS_FIELD_OFFSET = 1_000_000
+
+    /**
+     * Ranks an item's already-folded [foldedFields] (ordered by precedence: tier 0, tier 1, ...)
+     * against an already-folded [foldedQuery].
+     *
+     * - Single token: best `tier * SECONDARY_OFFSET + rankFolded(field, query)`.
+     * - Multi-token: checks the full query as a contiguous phrase first so phrase matches always
+     *   outrank split cross-field matches; otherwise requires every token to match at least one
+     *   field and ranks strictly below any phrase match.
+     */
+    internal fun rankFoldedFields(foldedFields: Array<String>, foldedQuery: String): Int {
+        if (foldedQuery.isEmpty() || foldedFields.isEmpty()) return NO_MATCH_FIELDS
+        for (tier in foldedFields.indices) {
+            val rank = rankFolded(foldedFields[tier], foldedQuery)
+            if (rank != NO_MATCH) return tier * SECONDARY_OFFSET + rank
+        }
+        if (' ' !in foldedQuery) return NO_MATCH_FIELDS
+
+        val tokens = foldedQuery.split(' ').filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return NO_MATCH_FIELDS
+        // Sort longest-first so shorter tokens (e.g. "a" in "album a") cannot double-count
+        // an occurrence already covered by a longer token (e.g. "album" in "album b").
+        val orderedTokens = if (tokens.size <= 1) tokens else tokens.sortedByDescending { it.length }
+        var totalScore = CROSS_FIELD_OFFSET
+        for (idx in orderedTokens.indices) {
+            val token = orderedTokens[idx]
+            var bestTokenRank = Int.MAX_VALUE
+            for (tier in foldedFields.indices) {
+                val field = foldedFields[tier]
+                val rank = rankFoldedExcludingCovered(field, token, orderedTokens, idx)
+                if (rank != NO_MATCH) {
+                    val score = tier * SECONDARY_OFFSET + rank
+                    if (score < bestTokenRank) bestTokenRank = score
+                }
+            }
+            if (bestTokenRank == Int.MAX_VALUE) return NO_MATCH_FIELDS
+            totalScore += bestTokenRank
+        }
+        return totalScore
+    }
+
+    /**
+     * Ranks [token] in [field], ignoring occurrences that fall entirely inside an occurrence of a
+     * longer query token already in [orderedTokens] before [tokenIndex].
+     */
+    private fun rankFoldedExcludingCovered(
+        field: String,
+        token: String,
+        orderedTokens: List<String>,
+        tokenIndex: Int,
+    ): Int {
+        val baseRank = rankFolded(field, token)
+        if (baseRank == NO_MATCH || tokenIndex == 0) return baseRank
+        val coveringTokens = orderedTokens.subList(0, tokenIndex).filter { it.length > token.length && token in it }
+        if (coveringTokens.isEmpty()) return baseRank
+
+        // Check whether at least one occurrence of [token] in [field] is not inside a covering token.
+        var from = 0
+        while (true) {
+            val at = field.indexOf(token, from)
+            if (at < 0) return NO_MATCH
+            val end = at + token.length
+            val covered = coveringTokens.any { cover ->
+                var cFrom = 0
+                var hit = false
+                while (true) {
+                    val cAt = field.indexOf(cover, cFrom)
+                    if (cAt < 0) break
+                    if (at >= cAt && end <= cAt + cover.length) {
+                        hit = true
+                        break
+                    }
+                    cFrom = cAt + 1
+                }
+                hit
+            }
+            if (!covered) return baseRank
+            from = at + 1
+        }
+    }
 }
 
 /** The order of the related results and the tie-break order for best matches. */

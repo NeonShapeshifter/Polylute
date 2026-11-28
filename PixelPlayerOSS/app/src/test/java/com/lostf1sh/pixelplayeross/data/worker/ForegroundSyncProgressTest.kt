@@ -34,11 +34,41 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class ForegroundSyncProgressTest {
-    private fun work(state: WorkInfo.State, attempt: Int = 0) = mockk<WorkInfo> {
+    private fun work(
+        state: WorkInfo.State,
+        attempt: Int = 0,
+        tags: Set<String> = emptySet(),
+        phase: SyncProgress.SyncPhase = SyncProgress.SyncPhase.IDLE,
+    ) = mockk<WorkInfo> {
         every { id } returns UUID.randomUUID()
         every { this@mockk.state } returns state
         every { runAttemptCount } returns attempt
+        every { this@mockk.tags } returns tags
+        every { progress } returns workDataOf(SyncWorker.PROGRESS_PHASE to phase.ordinal)
         every { outputData } returns workDataOf(SyncWorker.OUTPUT_TOTAL_SONGS to 4915)
+    }
+
+    @Test fun deferred_automatic_sync_during_playback_does_not_surface_syncing_banner() {
+        val autoEnqueued = work(
+            state = WorkInfo.State.ENQUEUED,
+            attempt = 0,
+            tags = setOf(SyncWorker.TAG_AUTOMATIC_DEFERRABLE),
+        )
+        val autoStartingToDefer = work(
+            state = WorkInfo.State.RUNNING,
+            attempt = 0,
+            tags = setOf(SyncWorker.TAG_AUTOMATIC_DEFERRABLE),
+            phase = SyncProgress.SyncPhase.IDLE,
+        )
+        assertFalse(isSyncingOf(listOf(autoEnqueued), playbackActive = true))
+        assertFalse(isSyncingOf(listOf(autoStartingToDefer), playbackActive = true))
+        assertFalse(foregroundSyncProgress(autoEnqueued, playbackActive = true).isRunning)
+        assertFalse(foregroundSyncProgress(autoStartingToDefer, playbackActive = true).isRunning)
+
+        // Listener-requested refreshes still show syncing while playback is active.
+        val listenerRequested = work(state = WorkInfo.State.ENQUEUED, attempt = 0, tags = emptySet())
+        assertTrue(isSyncingOf(listOf(listenerRequested), playbackActive = true))
+        assertTrue(foregroundSyncProgress(listenerRequested, playbackActive = true).isRunning)
     }
     @Test fun replacement_does_not_inherit_old_success_before_enqueue_or_after_failure() {
         val old = work(WorkInfo.State.SUCCEEDED)

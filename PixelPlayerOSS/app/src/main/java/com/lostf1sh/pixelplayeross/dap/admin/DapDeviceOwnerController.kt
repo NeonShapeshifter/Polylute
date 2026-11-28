@@ -13,6 +13,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
 import com.lostf1sh.pixelplayeross.MainActivity
+import com.lostf1sh.pixelplayeross.data.diagnostics.MaintenanceOverride
 import com.lostf1sh.pixelplayeross.data.diagnostics.MaintenanceOverrideStore
 import com.lostf1sh.pixelplayeross.dap.lifecycle.DapProductionLifecycle
 import com.lostf1sh.pixelplayeross.dap.lifecycle.DapRecoveryPlan
@@ -255,7 +256,7 @@ class DapDeviceOwnerController(context: Context) {
         val desired = DapContainmentPolicy.requiredLockTaskFeatures(
             dapLockScreenEnabled = containmentStore.isDapLockScreenEnabled(),
             lockScreenIntegrationKilled = maintenanceOverrideStore
-                .current().lockScreenIntegrationDisabled(),
+                .isActive(MaintenanceOverride.DAP_LOCK_SCREEN_INTEGRATION),
         )
         devicePolicyManager.setLockTaskFeatures(adminComponent, desired)
         return devicePolicyManager.isLockTaskPermitted(appContext.packageName) &&
@@ -362,6 +363,7 @@ class DapDeviceOwnerController(context: Context) {
      */
     @Suppress("DEPRECATION")
     fun clearDeviceOwner(): Boolean {
+        keyguardDisableConfirmed = false
         if (!devicePolicyManager.isDeviceOwnerApp(appContext.packageName)) return true
         devicePolicyManager.clearDeviceOwnerApp(appContext.packageName)
         return !devicePolicyManager.isDeviceOwnerApp(appContext.packageName)
@@ -461,6 +463,27 @@ class DapDeviceOwnerController(context: Context) {
         }
     }
 
+    /** Wake-time evidence, including credentials and containment that may have changed since reconciliation. */
+    fun isSystemKeyguardSuppressed(): Boolean {
+        val keyguard = keyguardManager ?: return false
+        return try {
+            if (!devicePolicyManager.isDeviceOwnerApp(appContext.packageName) ||
+                containmentStore.isHomeExitChosen() ||
+                keyguard.isDeviceLocked ||
+                !shouldDisableKeyguard(keyguard.isDeviceSecure)
+            ) return false
+
+            val lockTaskState = lockTaskModeState()
+            if (lockTaskState == ActivityManager.LOCK_TASK_MODE_PINNED) return false
+            keyguardDisableConfirmed ||
+                (lockTaskState == ActivityManager.LOCK_TASK_MODE_LOCKED &&
+                    devicePolicyManager.getLockTaskFeatures(adminComponent) and
+                    DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD == 0)
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     /**
      * Re-derives the desired Lock Task feature mask from persistent product state and applies it.
      *
@@ -488,6 +511,16 @@ class DapDeviceOwnerController(context: Context) {
         }
     }
 
+    private fun shouldDisableKeyguard(isDeviceSecure: Boolean): Boolean =
+        DapKeyguardPolicy.shouldDisableKeyguard(
+            isDeviceOwner = true,
+            dedicatedModeEnabled = containmentStore.isDedicatedModeEnabled(),
+            dapLockScreenEnabled = containmentStore.isDapLockScreenEnabled(),
+            lockScreenIntegrationKilled = maintenanceOverrideStore
+                .isActive(MaintenanceOverride.DAP_LOCK_SCREEN_INTEGRATION),
+            isDeviceSecure = isDeviceSecure,
+        )
+
     /**
      * Holds the platform Keyguard down, or releases it, according to [DapKeyguardPolicy].
      *
@@ -503,25 +536,24 @@ class DapDeviceOwnerController(context: Context) {
      * resolves to "do not disable" and reports success for *that* outcome — the refusal is the
      * intended result, not a failure.
      */
-    private fun applyKeyguardDisabled(): Boolean {
-        if (!devicePolicyManager.isDeviceOwnerApp(appContext.packageName)) return false
-        val disable = DapKeyguardPolicy.shouldDisableKeyguard(
-            isDeviceOwner = true,
-            dedicatedModeEnabled = containmentStore.isDedicatedModeEnabled(),
-            dapLockScreenEnabled = containmentStore.isDapLockScreenEnabled(),
-            lockScreenIntegrationKilled = maintenanceOverrideStore
-                .current().lockScreenIntegrationDisabled(),
-            isDeviceSecure = keyguardManager?.isDeviceSecure == true,
-        )
-        return runCatching {
+    private fun applyKeyguardDisabled(): Boolean = synchronized(keyguardPolicyLock) {
+        keyguardDisableConfirmed = false
+        if (!devicePolicyManager.isDeviceOwnerApp(appContext.packageName)) return@synchronized false
+        val disable = shouldDisableKeyguard(keyguardManager?.isDeviceSecure == true)
+        val applied = runCatching {
             devicePolicyManager.setKeyguardDisabled(adminComponent, disable)
         }.getOrElse { error ->
             Log.w(TAG, "Unable to set keyguard disabled=$disable", error)
             false
         }
+        keyguardDisableConfirmed = disable && applied
+        applied
     }
 
     private companion object {
+        // Controllers in the activity, receiver and maintenance flow write the same platform policy.
+        val keyguardPolicyLock = Any()
+        @Volatile var keyguardDisableConfirmed = false
         val musicAccessRestoreLock = Any()
         const val TAG = "DapDeviceOwner"
     }

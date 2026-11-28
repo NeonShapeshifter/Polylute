@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -30,6 +31,7 @@ import com.lostf1sh.pixelplayeross.ui.ds.LocalDapKeyboardRegistry
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.StablePlayerState
+import kotlinx.coroutines.delay
 import timber.log.Timber
 
 /**
@@ -53,9 +55,9 @@ import timber.log.Timber
  *
  * ## What this deliberately does not do
  *
- * Nothing here draws outside the app's own composition, and nothing here touches the Keyguard. At
- * every instant where `isKeyguardLocked` is true the surface stays hidden — the rule is *wait until
- * Android is done*, never *get to the screen before Android does*. Pinned by test.
+ * The surface is drawn inside the app's own composition. Android can report the Keyguard as
+ * locked while Dedicated policy suppresses it. The wake decision uses the owner's confirmation,
+ * current credential state, interactivity and the window's current focus in that case.
  *
  * State lives for the duration of the composition; there is no lock-screen store and no saved flag,
  * so repeated cycles cannot accumulate surfaces.
@@ -99,6 +101,7 @@ fun DapLockScreenHost(
      * `SCREEN_OFF` through to the surface going away), so the app under it can be held before the screen comes back on.
      */
     cover: CoverSignal? = null,
+    systemKeyguardSuppressed: () -> Boolean = { false },
 ) {
     val context = LocalContext.current
     val song = state.currentSong
@@ -109,15 +112,22 @@ fun DapLockScreenHost(
     val latestEnabled by rememberUpdatedState(enabled)
     val latestDedicated by rememberUpdatedState(dedicated)
     val latestVisibleChange by rememberUpdatedState(onSurfaceVisibleChange)
+    val latestSystemKeyguardSuppressed by rememberUpdatedState(systemKeyguardSuppressed)
 
     val keyguard = remember(context) {
         context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     }
-    fun keyguardLocked(): Boolean = keyguard?.isKeyguardLocked == true
-
     val power = remember(context) { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
-    // Unknown counts as "on": a host that cannot tell must not arm a cycle on a guess.
-    fun screenInteractive(): Boolean = power?.isInteractive != false
+    val view = LocalView.current
+    fun screenInteractive(): Boolean? = power?.isInteractive
+    fun readWakeKeyguardState() = WakeKeyguardState(
+        keyguardLocked = keyguard?.isKeyguardLocked == true,
+        deviceSecure = keyguard?.isDeviceSecure == true,
+        deviceLocked = keyguard?.isDeviceLocked == true,
+        systemKeyguardSuppressed = latestSystemKeyguardSuppressed(),
+        screenInteractive = screenInteractive() == true,
+        windowFocused = view.hasWindowFocus(),
+    )
     fun nowMs(): Long = SystemClock.elapsedRealtime()
     val latestCurrentSongPresent by rememberUpdatedState(currentSongPresent)
     fun songPresent(): Boolean = latestCurrentSongPresent()
@@ -126,13 +136,14 @@ fun DapLockScreenHost(
     // surface recomposes and the bounded re-check can be keyed on it.
     val machine = remember { WakeCycleMachine() }
     var cycleState by remember { mutableStateOf(WakeCycleState.IDLE) }
-    // B25-S4: from SCREEN_OFF (armed) until the cycle ends the app under the surface is not to be woken: every state but IDLE
-    // covers it, except a VISIBLE cycle that has no song to show (nothing would be on screen over a held app).
+    var wakeStartedAtMs by remember { mutableLongStateOf(WakeCycleMachine.NOT_WOKEN) }
+    // B25-S4: keep the underlying app quiet from SCREEN_OFF through the wake handoff.
     fun publishCover() {
         cover?.covered = WakeCycleCover.covers(machine.state, songPresent())
     }
     fun sync() {
         cycleState = machine.state
+        wakeStartedAtMs = machine.wokeAtMs
         publishCover()
     }
     // The signal belongs to this host: when the host goes, the app is released.
@@ -152,28 +163,37 @@ fun DapLockScreenHost(
         }
     }
 
+    fun syncWake(wake: WakeKeyguardState, nowMs: Long) {
+        if (WakeCycleCover.shouldAbandonWaiting(machine.state, wake, machine.wokeAtMs, nowMs)) {
+            abandon("focused-handoff-timeout", " $wake")
+        } else {
+            sync()
+        }
+    }
+
     /** The one authoritative resolution path: re-read the Keyguard and let the machine decide. */
     fun resolve(source: String) {
+        if (!machine.isLive) return
         val before = machine.state
-        val locked = keyguardLocked()
+        val wake = readWakeKeyguardState()
         val hasSong = songPresent()
+        val observedAt = nowMs()
         machine.onUnlockEvidence(
             enabled = latestEnabled,
             dedicated = latestDedicated,
-            keyguardLocked = locked,
+            keyguardLocked = DapLockScreenPolicy.blocksWake(wake),
             hasSong = hasSong,
-            nowMs = nowMs(),
+            nowMs = observedAt,
         )
-        sync()
+        syncWake(wake, observedAt)
         if (before != machine.state || machine.isLive) {
-            trace("EVIDENCE($source)", before, " keyguardLocked=$locked hasSong=$hasSong")
+            trace("EVIDENCE($source)", before, " $wake hasSong=$hasSong")
         }
     }
 
     // The post-Keyguard signal this device actually produces. Gated by the machine: with no live
     // cycle behind it, an ordinary focus change — opening Settings, closing a dialog, returning
     // home — resolves nothing, because `onUnlockEvidence` only acts on a live cycle.
-    val view = LocalView.current
     DisposableEffect(view, latestEnabled) {
         val observer = view.viewTreeObserver
         val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
@@ -218,7 +238,7 @@ fun DapLockScreenHost(
             // Attached with the screen already dark (the activity was recreated while it was off: a
             // language or night-mode change, Lock Task or Maintenance entering/leaving): nobody saw the
             // SCREEN_OFF this host would have armed on.
-            val interactive = screenInteractive()
+            val interactive = screenInteractive() != false
             val attachedFrom = machine.state
             machine.onHostAttached(
                 enabled = latestEnabled,
@@ -250,19 +270,20 @@ fun DapLockScreenHost(
                             val offForMs = machine.armedAtMs
                                 .takeIf { it != WakeCycleMachine.NOT_WOKEN }
                                 ?.let { nowMs() - it }
-                            val locked = keyguardLocked()
+                            val wake = readWakeKeyguardState()
                             val hasSong = songPresent()
+                            val observedAt = nowMs()
                             machine.onScreenOn(
                                 enabled = latestEnabled,
                                 dedicated = latestDedicated,
-                                keyguardLocked = locked,
+                                keyguardLocked = DapLockScreenPolicy.blocksWake(wake),
                                 hasSong = hasSong,
-                                nowMs = nowMs(),
+                                nowMs = observedAt,
                             )
-                            sync()
+                            syncWake(wake, observedAt)
                             trace(
                                 "SCREEN_ON", before,
-                                " keyguardLocked=$locked hasSong=$hasSong offForMs=$offForMs",
+                                " $wake hasSong=$hasSong offForMs=$offForMs",
                             )
                         }
 
@@ -289,6 +310,15 @@ fun DapLockScreenHost(
                 runCatching { context.unregisterReceiver(receiver) }
                 Timber.tag(LOG_TAG).i("receiver unregistered state=%s", machine.state)
             }
+        }
+    }
+
+    // A focused window can remain focused throughout sleep in Lock Task. Re-read it at the
+    // deadline even when there are no focus or resume callbacks to release the cover.
+    LaunchedEffect(cycleState, wakeStartedAtMs) {
+        if (cycleState == WakeCycleState.WAITING_FOR_KEYGUARD) {
+            delay(WakeCycleCover.handoffRemainingMs(wakeStartedAtMs, nowMs()))
+            resolve("handoff")
         }
     }
 

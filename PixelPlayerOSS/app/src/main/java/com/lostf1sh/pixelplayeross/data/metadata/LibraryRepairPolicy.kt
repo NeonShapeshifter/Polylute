@@ -86,7 +86,19 @@ object LibraryRepairPolicy {
      * alone would interleave the discs of a multi-disc album (1-1, 2-1, 1-2, 2-2).
      */
     fun <T> albumOrder(disc: (T) -> Int?, track: (T) -> Int, title: (T) -> String): Comparator<T> =
-        compareBy<T> { disc(it)?.takeIf { d -> d > 0 } ?: 1 }
-            .thenBy { track(it).takeIf { t -> t > 0 } ?: Int.MAX_VALUE }
-            .thenBy { title(it).lowercase() }
+        Comparator { a, b ->
+            val rawDiscA = disc(a)
+            val discA = if (rawDiscA != null && rawDiscA > 0) rawDiscA else 1
+            val rawDiscB = disc(b)
+            val discB = if (rawDiscB != null && rawDiscB > 0) rawDiscB else 1
+            if (discA != discB) return@Comparator discA.compareTo(discB)
+
+            val rawTrackA = track(a)
+            val trackA = if (rawTrackA > 0) rawTrackA else Int.MAX_VALUE
+            val rawTrackB = track(b)
+            val trackB = if (rawTrackB > 0) rawTrackB else Int.MAX_VALUE
+            if (trackA != trackB) return@Comparator trackA.compareTo(trackB)
+
+            title(a).compareTo(title(b), ignoreCase = true)
+        }
 }

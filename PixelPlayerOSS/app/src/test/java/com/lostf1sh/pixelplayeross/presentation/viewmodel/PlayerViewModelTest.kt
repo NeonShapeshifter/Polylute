@@ -6,7 +6,6 @@ import com.lostf1sh.pixelplayeross.data.database.AlbumArtThemeDao
 import com.google.common.util.concurrent.ListenableFuture
 import com.lostf1sh.pixelplayeross.data.model.SearchFilterType
 import com.lostf1sh.pixelplayeross.data.model.SearchHistoryItem
-import com.lostf1sh.pixelplayeross.data.model.SearchResultItem
 import com.lostf1sh.pixelplayeross.data.model.Album
 import com.lostf1sh.pixelplayeross.data.model.Artist
 import com.lostf1sh.pixelplayeross.data.model.Song
@@ -21,6 +20,8 @@ import androidx.media3.session.SessionToken
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.lifecycle.viewModelScope
 import com.lostf1sh.pixelplayeross.data.library.folderSongsInOrder
 import com.lostf1sh.pixelplayeross.data.model.MusicFolder
 import com.lostf1sh.pixelplayeross.utils.PlayOrder
@@ -29,12 +30,14 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -97,7 +100,7 @@ class PlayerViewModelTest {
 
     private val _allSongsFlow = MutableStateFlow<ImmutableList<Song>>(persistentListOf())
     private val _searchHistoryFlow = MutableStateFlow<ImmutableList<SearchHistoryItem>>(persistentListOf())
-    private val _searchResultsFlow = MutableStateFlow<ImmutableList<SearchResultItem>>(persistentListOf())
+    private val _searchResponseFlow = MutableStateFlow<SearchResponse?>(null)
     private val _selectedSearchFilterFlow = MutableStateFlow(SearchFilterType.ALL)
     private val _repeatModeFlow = MutableStateFlow(Player.REPEAT_MODE_OFF)
     private val _favoriteIdsFlow = MutableStateFlow<Set<String>>(emptySet())
@@ -147,7 +150,7 @@ class PlayerViewModelTest {
         every { mockLibraryStateHolder.currentStorageFilter } returns MutableStateFlow(StorageFilter.ALL)
 
         every { mockSearchStateHolder.searchHistory } returns _searchHistoryFlow
-        every { mockSearchStateHolder.searchResults } returns _searchResultsFlow
+        every { mockSearchStateHolder.searchResponse } returns _searchResponseFlow
         every { mockSearchStateHolder.selectedSearchFilter } returns _selectedSearchFilterFlow
         every { mockSearchStateHolder.loadSearchHistory(any()) } just runs
         every { mockSearchStateHolder.clearSearchHistory() } just runs
@@ -163,7 +166,7 @@ class PlayerViewModelTest {
         every { mockPlaybackStateHolder.setMediaController(any()) } just runs
 
         every { mockSleepTimerStateHolder.initialize(any(), any(), any(), any(), any()) } just runs
-        every { mockLibraryStateHolder.initialize(any()) } just runs
+        every { mockLibraryStateHolder.initialize() } just runs
 
         every { mockMusicRepository.getPaginatedSongs(any(), any()) } returns flowOf(androidx.paging.PagingData.empty())
         every { mockMusicRepository.getPaginatedFavoriteSongs(any(), any()) } returns flowOf(androidx.paging.PagingData.empty())
@@ -237,6 +240,11 @@ class PlayerViewModelTest {
 
     @AfterEach
     fun tearDown() {
+        if (::playerViewModel.isInitialized) {
+            runTest(testDispatcher) {
+                playerViewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
         Dispatchers.resetMain()
         unmockkAll()
     }
@@ -624,6 +632,162 @@ class PlayerViewModelTest {
         }
 
         @Test
+        fun `repeated shuffleAllSongs taps while in-flight coalesce into one Room query without self-cancelling`() = runTest {
+            val library = libraryOf(100)
+            theLibraryListsThese(library)
+            val queryGate = kotlinx.coroutines.CompletableDeferred<List<Long>>()
+            val queryCount = java.util.concurrent.atomic.AtomicInteger(0)
+            coEvery { mockMusicRepository.getSongIdsSorted(SortOption.SongTitleAZ, StorageFilter.ALL) } coAnswers {
+                queryCount.incrementAndGet()
+                queryGate.await()
+            }
+
+            repeat(16) {
+                playerViewModel.shuffleAllSongs()
+            }
+            assertTrue(playerViewModel.isPreparingFullQueuePlayback.value)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(1, queryCount.get())
+            queryGate.complete(library.map { it.id.toLong() })
+            untilShuffled()
+
+            coVerify(exactly = 1) { mockMusicRepository.getSongIdsSorted(SortOption.SongTitleAZ, StorageFilter.ALL) }
+            coVerify(exactly = 1) { mockQueueStateHolder.dealShuffledQueue(any(), true) }
+            assertTrue(!playerViewModel.isPreparingFullQueuePlayback.value)
+
+            // A fresh tap after the first completed starts a new shuffle normally.
+            playerViewModel.shuffleAllSongs()
+            untilShuffled()
+            assertEquals(2, queryCount.get())
+            coVerify(exactly = 2) { mockQueueStateHolder.dealShuffledQueue(any(), true) }
+        }
+
+        @Test
+        fun `repeated playLibraryFromStart taps coalesce and resolve firstSong from cached allSongsById`() = runTest {
+            val library = libraryOf(60)
+            theLibraryListsThese(library)
+            val queryGate = kotlinx.coroutines.CompletableDeferred<List<Long>>()
+            val queryCount = java.util.concurrent.atomic.AtomicInteger(0)
+            coEvery { mockMusicRepository.getSongIdsSorted(SortOption.SongTitleAZ, StorageFilter.ALL) } coAnswers {
+                queryCount.incrementAndGet()
+                queryGate.await()
+            }
+
+            repeat(5) {
+                playerViewModel.playLibraryFromStart()
+            }
+            assertTrue(playerViewModel.isPreparingFullQueuePlayback.value)
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, queryCount.get())
+
+            queryGate.complete(library.map { it.id.toLong() })
+            letItSettle()
+
+            coVerify(exactly = 1) { mockMusicRepository.getSongIdsSorted(SortOption.SongTitleAZ, StorageFilter.ALL) }
+            verify(exactly = 0) { mockMusicRepository.getSong(any()) }
+            assertEquals(library.map { it.id }, playerViewModel.playerUiState.value.currentPlaybackQueue.map { it.id })
+            assertTrue(!playerViewModel.isPreparingFullQueuePlayback.value)
+        }
+
+        @Test
+        fun `tapping a specific library song supersedes an in-flight shuffleAllSongs`() = runTest {
+            val library = libraryOf(40)
+            theLibraryListsThese(library)
+            val shuffleGate = kotlinx.coroutines.CompletableDeferred<List<Long>>()
+            coEvery { mockMusicRepository.getSongIdsSorted(SortOption.SongTitleAZ, StorageFilter.ALL) } coAnswers {
+                shuffleGate.await()
+            } andThen library.map { it.id.toLong() }
+
+            playerViewModel.shuffleAllSongs()
+            testScheduler.advanceUntilIdle()
+
+            val chosen = library[5]
+            playerViewModel.showAndPlaySongFromLibrary(chosen)
+            shuffleGate.complete(library.map { it.id.toLong() })
+            val limit = System.nanoTime() + 10_000_000_000L
+            while (playerViewModel.playerUiState.value.currentPlaybackQueue.isEmpty() && System.nanoTime() < limit) {
+                testScheduler.advanceUntilIdle(); Thread.sleep(20)
+            }
+            letItSettle()
+
+            coVerify(exactly = 0) { mockQueueStateHolder.dealShuffledQueue(any(), any()) }
+            assertEquals(library.map { it.id }, playerViewModel.playerUiState.value.currentPlaybackQueue.map { it.id })
+            verify(atLeast = 1) { mockPlaybackStateHolder.updateStablePlayerState(any()) }
+            assertTrue(!playerViewModel.isPreparingFullQueuePlayback.value)
+        }
+
+        @Test
+        fun `shuffleAllSongs reuses the full base timeline when the queue is already shuffled`() = runTest {
+            val library = libraryOf(10)
+            theLibraryListsThese(library)
+            val master = mockk<androidx.media3.exoplayer.ExoPlayer>(relaxed = true)
+            every { mockDualPlayerEngine.masterPlayer } returns master
+            coEvery { mockQueueStateHolder.dealShuffledQueue(any(), any()) } returns QueueStateHolder.ShuffleDeal(
+                startSong = library[3],
+                startIndex = 3,
+                order = IntArray(library.size) { (it + 3) % library.size },
+            )
+
+            letItSettle()
+            every { mockController.mediaItemCount } returns library.size
+            every { mockController.getMediaItemAt(any()) } answers {
+                val index = firstArg<Int>()
+                androidx.media3.common.MediaItem.Builder().setMediaId(library[index].id).build()
+            }
+
+            // Start with the list the queue screen displays after mixing the library.
+            val displayedOrder = library.reversed()
+            playerViewModel.playSongs(displayedOrder, displayedOrder.first())
+            letItSettle()
+            val deadline = System.nanoTime() + 2_000_000_000L
+            while (playerViewModel.playerUiState.value.currentPlaybackQueue.size != library.size && System.nanoTime() < deadline) {
+                testDispatcher.scheduler.advanceUntilIdle()
+                Thread.sleep(10)
+            }
+            verify(exactly = 1) { master.setMediaItems(any(), any(), any()) }
+            assertEquals(displayedOrder.map { it.id }, playerViewModel.playerUiState.value.currentPlaybackQueue.map { it.id })
+
+            // Media3 holds the same songs in their original order under that display order.
+            every { mockController.isConnected } returns true
+            every { mockDualPlayerEngine.isTransitionRunning() } returns false
+            every { master.mediaItemCount } returns library.size
+            val timeline = mockk<Timeline>()
+            every { timeline.windowCount } returns library.size
+            every { timeline.getWindow(any<Int>(), any<Timeline.Window>()) } answers {
+                secondArg<Timeline.Window>().apply {
+                    mediaItem = MediaItem.Builder().setMediaId(library[firstArg<Int>()].id).build()
+                }
+            }
+            every { master.currentTimeline } returns timeline
+            every { mockController.currentTimeline } returns timeline
+            every { mockController.shuffleModeEnabled } returns true
+
+            playerViewModel.shuffleAllSongs()
+            untilShuffled()
+
+            // Only the initial load should call setMediaItems; the second shuffle reuses the loaded queue.
+            verify(exactly = 1) { master.setMediaItems(any(), any(), any()) }
+            coVerify(exactly = 1) { mockQueueStateHolder.dealShuffledQueue(library, true) }
+            verify(atLeast = 1) { mockDualPlayerEngine.setPlayOrder(any()) }
+            verify(atLeast = 1) { mockController.seekTo(3, 0L) }
+            verify(atLeast = 1) { mockController.play() }
+
+            every { mockDualPlayerEngine.isShuffleEnabled } returns true
+            every { mockController.currentMediaItemIndex } returns 3
+            playerViewModel.playLibraryFromStart()
+            letItSettle()
+            verify(exactly = 1) { mockPlaybackStateHolder.setShuffleForQueueLoad(false) }
+            verify(atLeast = 1) { mockController.seekTo(0, 0L) }
+            verify(exactly = 1) { master.setMediaItems(any(), any(), any()) }
+
+            every { mockUserPreferencesRepository.persistentShuffleEnabledFlow } returns flowOf(true)
+            playerViewModel.playLibraryFromStart()
+            letItSettle()
+            verify(exactly = 1) { mockPlaybackStateHolder.setShuffleForQueueLoad(false) }
+        }
+
+        @Test
         fun `B44 albums shuffle loads every album as a complete ordered block`() = runTest {
             val songs = libraryOf(8).mapIndexed { index, song -> song.copy(albumId = 70L + index / 4, trackNumber = 4 - index % 4) }
             val albums = (70L..71L).map { Album(id = it, title = "Album $it", artist = "Artist", year = 2024, dateAdded = 0, albumArtUriString = null, songCount = 4) }
@@ -826,9 +990,9 @@ class PlayerViewModelTest {
                 "2" to hydratedSong("2", "Sub Track"),
             )
             every { mockLibraryStateHolder.allSongsById } returns MutableStateFlow(emptyMap())
-            every { mockMusicRepository.getSongsByIds(any()) } answers {
+            coEvery { mockMusicRepository.getSongsByIdsOnce(any()) } answers {
                 val ids = firstArg<List<String>>()
-                flowOf(ids.mapNotNull { fullSongs[it] })
+                ids.mapNotNull { fullSongs[it] }
             }
             mockkObject(MediaItemBuilder)
             every { MediaItemBuilder.build(any(), any()) } answers {

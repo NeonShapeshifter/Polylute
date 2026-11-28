@@ -52,7 +52,8 @@ internal class PlayerPagesState(
     val pages: List<PlayerPage> = PlayerPage.entries,
 ) {
     /** The page the pager is on (nearest to the middle while a finger is moving it). Read only where a change of page has to be drawn. */
-    val current: PlayerPage get() = pages[pager.currentPage.coerceIn(0, pages.size - 1)]
+    val current: PlayerPage
+        get() = if (pages.isEmpty()) PlayerPage.Start else pages[pager.currentPage.coerceIn(0, pages.size - 1)]
 
     val isOnPlayer: Boolean get() = pages.getOrNull(pager.currentPage) == PlayerPage.PLAYER
 
@@ -75,20 +76,30 @@ internal class PlayerPagesState(
 
     /** Lands on Player without a slide: the player was collapsed and is opening, or being left. */
     suspend fun reset() {
-        if (!isOnPlayer) pager.scrollToPage(pages.indexOf(PlayerPage.Start))
+        val startIndex = pages.indexOf(PlayerPage.Start)
+        if (startIndex >= 0 && !isOnPlayer) pager.scrollToPage(startIndex)
     }
 }
 
 /**
- * The pager and its pages. [lyricsPage] false is the three-page player of the lyrics mode "Off"; a caller that can change it while it is composed
- * wraps this in `key(lyricsPage)` so the pager starts again on Player instead of keeping an index of the other layout.
+ * The pager and its pages. [lyricsPage] false is the three-page player; a caller that can change it while it is composed
+ * keeps the pager state and page list from the same snapshot (`key(pages)`).
  */
 @Composable
 internal fun rememberPlayerPagesState(lyricsPage: Boolean = true): PlayerPagesState {
     val pages = remember(lyricsPage) { if (lyricsPage) PlayerPage.entries else PlayerPage.entries - PlayerPage.LYRICS }
-    val pager = rememberPagerState(initialPage = pages.indexOf(PlayerPage.Start)) { pages.size }
+    return rememberPlayerPagesState(pages = pages)
+}
+
+@Composable
+internal fun rememberPlayerPagesState(pages: List<PlayerPage>): PlayerPagesState {
+    val snapshot = remember(pages) { pages.toList() }
+    val initialIndex = snapshot.indexOf(PlayerPage.Start).coerceAtLeast(0)
+    val pager = androidx.compose.runtime.key(snapshot) {
+        rememberPagerState(initialPage = initialIndex) { snapshot.size }
+    }
     val scope = rememberCoroutineScope()
-    return remember(pager, scope, pages) { PlayerPagesState(pager, scope, pages) }
+    return remember(pager, scope, snapshot) { PlayerPagesState(pager, scope, snapshot) }
 }
 
 /**

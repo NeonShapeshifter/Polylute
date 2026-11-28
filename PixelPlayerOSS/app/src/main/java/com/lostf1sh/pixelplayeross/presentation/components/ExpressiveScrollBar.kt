@@ -291,11 +291,12 @@ fun ExpressiveScrollBar(
             recentlyActive = false
         }
     }
-    val thumbAlpha by animateFloatAsState(
+    val thumbAlphaState = animateFloatAsState(
         targetValue = if (!fadesWhenIdle || recentlyActive) 1f else 0f,
         animationSpec = tween(durationMillis = 250),
         label = "ThumbAlpha"
     )
+    val thumbAlpha by thumbAlphaState
 
     val animatedWidth by animateDpAsState(
         targetValue = if (isInteracting) expandedIndicatorWidth else thickness,
@@ -650,7 +651,11 @@ fun ExpressiveScrollBar(
         ) {
             val rightAnchorX = with(density) { (constraintsMaxWidth - paddingEnd).toPx() }
 
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = thumbAlphaState.value }
+            ) {
                 val stats = getScrollStats()
                 val scrollableHeight = stats.scrollableHeight
 
@@ -682,8 +687,7 @@ fun ExpressiveScrollBar(
                 )
                 drawPath(
                     path = indicatorPath,
-                    color = primaryColor,
-                    alpha = thumbAlpha
+                    color = primaryColor
                 )
             }
             

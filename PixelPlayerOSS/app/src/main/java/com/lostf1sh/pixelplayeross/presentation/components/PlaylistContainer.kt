@@ -38,8 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -180,10 +183,37 @@ internal fun PlaylistsList(
 ) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val visibleCollections = remember(collections, query, configuration) { collections.visible.filter { LibraryTabSearch.matchesQuery(query, resources.getString(it.id.nameRes())) } }
-    val hiddenCollections = remember(collections, query, configuration) { collections.hiddenCollections.filter { LibraryTabSearch.matchesQuery(query, resources.getString(it.id.nameRes())) } }
+    val filteredCollections by produceState(
+        initialValue = collections.visible to collections.hiddenCollections,
+        collections, query, configuration,
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val needle = LibraryTabSearch.foldQuery(query)
+            if (needle.isEmpty()) {
+                collections.visible to collections.hiddenCollections
+            } else {
+                collections.visible.filter { LibraryTabSearch.matchesFolded(needle, resources.getString(it.id.nameRes())) } to
+                    collections.hiddenCollections.filter { LibraryTabSearch.matchesFolded(needle, resources.getString(it.id.nameRes())) }
+            }
+        }
+    }
+    val visibleCollections = filteredCollections.first
+    val hiddenCollections = filteredCollections.second
     var showHidden by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    var preSearchScrollIndex by remember { mutableIntStateOf(0) }
+    var preSearchScrollOffset by remember { mutableIntStateOf(0) }
+    var wasFiltering by remember { mutableStateOf(query.isNotBlank()) }
+    LaunchedEffect(query.isNotBlank()) {
+        val nowFiltering = query.isNotBlank()
+        if (!wasFiltering && nowFiltering) {
+            preSearchScrollIndex = listState.firstVisibleItemIndex
+            preSearchScrollOffset = listState.firstVisibleItemScrollOffset
+        } else if (wasFiltering && !nowFiltering) {
+            listState.scrollToItem(preSearchScrollIndex, preSearchScrollOffset)
+        }
+        wasFiltering = nowFiltering
+    }
 
     // The row the first of your playlists sits at, so the fast-scroll label names playlists and not collections.
     val hiddenShown = if (showHidden) hiddenCollections.size else 0
@@ -204,7 +234,9 @@ internal fun PlaylistsList(
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
         ) {
-            LazyColumn(
+            if (query.isNotBlank() && collections.isReady && visibleCollections.isEmpty() && hiddenCollections.isEmpty() && playlists.isEmpty()) {
+                LibrarySearchNoResults(query)
+            } else LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
                 contentPadding = PaddingValues(

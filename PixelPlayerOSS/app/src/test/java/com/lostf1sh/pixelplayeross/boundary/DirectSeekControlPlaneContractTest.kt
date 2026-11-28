@@ -207,8 +207,10 @@ class DirectSeekControlPlaneContractTest {
         // The one place that does replace items around the playing one (widening a crossfade window) keeps the playing item.
         val unwindow = engine.substringAfter("private fun unwindowQueue()").substringBefore("private var isReleased")
         assertThat(unwindow).doesNotContain("setMediaItems(")
-        assertThat(unwindow).contains("player.replaceMediaItems(0, windowIndex, before)")
-        assertThat(unwindow).contains("base[baseIndex].mediaId != playing.mediaId")
+        assertThat(unwindow).contains("replaceQueueAroundCurrent(captured.items, captured.currentIndex)")
+        assertThat(unwindow).contains("items.getOrNull(currentIndex)?.mediaId != playing.mediaId")
+        assertThat(unwindow).contains("player.replaceMediaItems(0, oldIndex, before)")
+        assertThat(unwindow).contains("player.replaceMediaItems(currentIndex + 1, player.mediaItemCount, after)")
     }
 
     @Test

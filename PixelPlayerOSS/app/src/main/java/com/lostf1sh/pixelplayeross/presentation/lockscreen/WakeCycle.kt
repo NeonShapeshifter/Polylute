@@ -48,7 +48,8 @@ class WakeCycleMachine {
         private set
 
     /** The monotonic reading of the `SCREEN_ON` (or first evidence) the wake window counts from; [NOT_WOKEN] while armed. */
-    private var wokeAtMs: Long = NOT_WOKEN
+    internal var wokeAtMs: Long = NOT_WOKEN
+        private set
 
     /** The monotonic reading of the `SCREEN_OFF` that armed the cycle, or [NOT_WOKEN]; for the log only. */
     var armedAtMs: Long = NOT_WOKEN

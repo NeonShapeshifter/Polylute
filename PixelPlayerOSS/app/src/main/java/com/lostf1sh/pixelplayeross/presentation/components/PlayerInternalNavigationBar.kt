@@ -2,6 +2,7 @@ package com.lostf1sh.pixelplayeross.presentation.components
 
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -116,10 +117,10 @@ private fun PlayerInternalNavigationItemsRow(
     val rowModifier = if (navBarStyle == NavBarStyle.FULL_WIDTH) {
         modifier
             .fillMaxWidth()
-            .padding(top = 0.dp, bottom = innerRowPadding, start = 12.dp, end = 12.dp)
+            .padding(start = 12.dp, end = 12.dp)
     } else {
         modifier
-            .padding(start = 10.dp, end = 10.dp, bottom = innerRowPadding)
+            .padding(start = 10.dp, end = 10.dp)
             .fillMaxWidth()
     }
     Row(
@@ -212,7 +213,8 @@ private fun PlayerInternalNavigationItemsRow(
                 unselectedIconColor = unselectedColor,
                 selectedTextColor = selectedColor,
                 unselectedTextColor = unselectedColor,
-                indicatorColor = indicatorColorFromTheme
+                indicatorColor = indicatorColorFromTheme,
+                contentPadding = PaddingValues(bottom = innerRowPadding)
             )
         }
     }

@@ -98,6 +98,7 @@ class ForegroundCatchUp(
     private val cooldownMs: Long,
     private val now: () -> Long,
     private val initialSetupDone: suspend () -> Boolean,
+    private val isPlaybackActive: () -> Boolean = { false },
     private val enqueueIncrementalSync: () -> Unit,
     private val log: (String) -> Unit = {},
 ) {
@@ -119,6 +120,10 @@ class ForegroundCatchUp(
         }
         if (!initialSetupDone()) {
             log("Skipping foreground catch-up sync: initial setup not finished")
+            return
+        }
+        if (isPlaybackActive()) {
+            log("Skipping foreground catch-up sync (playback active)")
             return
         }
         lastScheduledAt = at

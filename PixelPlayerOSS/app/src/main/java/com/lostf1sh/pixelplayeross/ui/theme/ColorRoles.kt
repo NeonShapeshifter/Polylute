@@ -190,8 +190,10 @@ internal fun selectSeedColorArgbFromPixels(
         return fallbackArgb
     }
 
+    val pixelColors = arrayOfNulls<Hct>(pixels.size)
     val representativeColor = calculateRepresentativeArtworkColor(
         pixels = pixels,
+        pixelColors = pixelColors,
         accuracy = config.normalizedAccuracy
     )
     val rankedSeeds = scoreQuantizedColors(
@@ -206,6 +208,7 @@ internal fun selectSeedColorArgbFromPixels(
     return refineSeedColorArgb(
         candidateArgb = selectedSeed,
         pixels = pixels,
+        pixelColors = pixelColors,
         representativeColor = representativeColor,
         cutoffChroma = config.scoring.cutoffChroma,
         accuracy = config.normalizedAccuracy
@@ -324,6 +327,7 @@ private fun scoreQuantizedColors(
 
 private fun calculateRepresentativeArtworkColor(
     pixels: IntArray,
+    pixelColors: Array<Hct?>,
     accuracy: Double
 ): RepresentativeArtworkColor? {
     if (pixels.isEmpty()) return null
@@ -340,7 +344,8 @@ private fun calculateRepresentativeArtworkColor(
     )
     val chromaWeightMultiplier = lerpDouble(1.0, 0.42, accuracy)
 
-    for (argb in pixels) {
+    for (index in pixels.indices) {
+        val argb = pixels[index]
         val alpha = (argb ushr 24) and 0xFF
         if (alpha < MIN_VISIBLE_PIXEL_ALPHA) continue
 
@@ -350,6 +355,7 @@ private fun calculateRepresentativeArtworkColor(
         if (red + green + blue <= MIN_VISIBLE_RGB_SUM) continue
 
         val hct = Hct.fromInt(argb)
+        pixelColors[index] = hct
         if (hct.chroma < chromaThreshold) continue
 
         val weight = 1.0 +
@@ -419,6 +425,7 @@ private fun calculateExcessChromaPenalty(
 private fun refineSeedColorArgb(
     candidateArgb: Int,
     pixels: IntArray,
+    pixelColors: Array<Hct?>,
     representativeColor: RepresentativeArtworkColor?,
     cutoffChroma: Double,
     accuracy: Double
@@ -444,17 +451,14 @@ private fun refineSeedColorArgb(
     var totalWeight = 0.0
     var matchingPixelCount = 0
 
-    for (argb in pixels) {
-        val alpha = (argb ushr 24) and 0xFF
-        if (alpha < MIN_VISIBLE_PIXEL_ALPHA) continue
+    for (index in pixels.indices) {
+        val hct = pixelColors[index] ?: continue
+        if (hct.chroma < effectiveCutoffChroma) continue
 
+        val argb = pixels[index]
         val red = (argb ushr 16) and 0xFF
         val green = (argb ushr 8) and 0xFF
         val blue = argb and 0xFF
-        if (red + green + blue <= MIN_VISIBLE_RGB_SUM) continue
-
-        val hct = Hct.fromInt(argb)
-        if (hct.chroma < effectiveCutoffChroma) continue
 
         val hueDistance = MathUtils.differenceDegrees(candidateHct.hue, hct.hue)
         if (hueDistance > localHueWindow) continue

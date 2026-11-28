@@ -132,6 +132,29 @@ fun LibraryAlbumsTab(
     }
     var pendingAlbumSortScrollReset by remember { mutableStateOf(false) }
     var albumSortSawRefreshLoading by remember { mutableStateOf(false) }
+    var preSearchIndex by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var preSearchOffset by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var wasFiltering by remember { mutableStateOf(filtering) }
+    var pendingPreSearchRestore by remember { mutableStateOf(false) }
+    LaunchedEffect(filtering) {
+        if (!wasFiltering && filtering) {
+            preSearchIndex = if (isListView) listState.firstVisibleItemIndex else gridState.firstVisibleItemIndex
+            preSearchOffset = if (isListView) listState.firstVisibleItemScrollOffset else gridState.firstVisibleItemScrollOffset
+            pendingPreSearchRestore = false
+            if (isListView) listState.scrollToItem(0) else gridState.scrollToItem(0)
+        } else if (wasFiltering && !filtering) {
+            pendingPreSearchRestore = true
+        }
+        wasFiltering = filtering
+    }
+    LaunchedEffect(pendingPreSearchRestore, albums.itemCount, isListView) {
+        if (!pendingPreSearchRestore) return@LaunchedEffect
+        if (albums.itemCount > preSearchIndex) {
+            if (isListView) listState.scrollToItem(preSearchIndex, preSearchOffset)
+            else gridState.scrollToItem(preSearchIndex, preSearchOffset)
+            pendingPreSearchRestore = false
+        }
+    }
 
     LaunchedEffect(currentAlbumSortOption) {
         val currentSortKey = currentAlbumSortOption.storageKey
@@ -543,6 +566,28 @@ fun LibraryArtistsTab(
     }
     var pendingArtistSortScrollReset by remember { mutableStateOf(false) }
     var artistSortSawRefreshLoading by remember { mutableStateOf(false) }
+    var preSearchIndex by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var preSearchOffset by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var wasFiltering by remember { mutableStateOf(filtering) }
+    var pendingPreSearchRestore by remember { mutableStateOf(false) }
+    LaunchedEffect(filtering) {
+        if (!wasFiltering && filtering) {
+            preSearchIndex = listState.firstVisibleItemIndex
+            preSearchOffset = listState.firstVisibleItemScrollOffset
+            pendingPreSearchRestore = false
+            listState.scrollToItem(0)
+        } else if (wasFiltering && !filtering) {
+            pendingPreSearchRestore = true
+        }
+        wasFiltering = filtering
+    }
+    LaunchedEffect(pendingPreSearchRestore, artists.itemCount) {
+        if (!pendingPreSearchRestore) return@LaunchedEffect
+        if (artists.itemCount > preSearchIndex) {
+            listState.scrollToItem(preSearchIndex, preSearchOffset)
+            pendingPreSearchRestore = false
+        }
+    }
 
     LaunchedEffect(currentArtistSortOption) {
         val currentSortKey = currentArtistSortOption.storageKey

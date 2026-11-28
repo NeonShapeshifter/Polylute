@@ -1,5 +1,14 @@
 package com.lostf1sh.pixelplayeross.presentation.lockscreen
 
+internal data class WakeKeyguardState(
+    val keyguardLocked: Boolean,
+    val deviceSecure: Boolean,
+    val deviceLocked: Boolean,
+    val systemKeyguardSuppressed: Boolean,
+    val screenInteractive: Boolean,
+    val windowFocused: Boolean,
+)
+
 /**
  * When the DAP lock surface is shown.
  *
@@ -12,6 +21,14 @@ package com.lostf1sh.pixelplayeross.presentation.lockscreen
  * stays in charge whenever it is present.
  */
 object DapLockScreenPolicy {
+
+    /** Interpret the platform reading before passing it to the wake machine. */
+    internal fun blocksWake(state: WakeKeyguardState): Boolean {
+        if (state.deviceLocked) return true
+        val ownedWakeIsReady = state.systemKeyguardSuppressed && !state.deviceSecure &&
+            state.screenInteractive && state.windowFocused
+        return state.keyguardLocked && !ownedWakeIsReady
+    }
 
     /**
      * Whether the appliance may take the wake surface at all, given the Maintenance feature kill.
@@ -37,8 +54,8 @@ object DapLockScreenPolicy {
      *  - Polylute is the device's home app ([dedicated], named for the appliance this was first built for; B34: true at every level
      *    with Polylute as home, Launcher, Pinned and Dedicated, and false in App Mode) — on a phone whose home is another launcher this
      *    would be a second home screen nobody asked for;
-     *  - Android's Keyguard is **not** showing ([keyguardLocked]) — if the platform owns the
-     *    screen, the platform owns the screen;
+     *  - the Keyguard does not block the wake ([keyguardLocked], interpreted by [blocksWake]
+     *    when the host has fresh platform readings);
      *  - the screen really was off and has just come back ([wokeFromScreenOff]) — otherwise any
      *    ordinary return to the app would raise it;
      *  - there is something to control ([hasSong]) — an empty playback surface is not a lock screen,

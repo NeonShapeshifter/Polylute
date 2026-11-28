@@ -36,6 +36,7 @@ fun DapLockSurface(
     modifier: Modifier = Modifier,
     /** B25-S4: see [DapLockScreenHost]; handed to the shell so it can hold the app from `SCREEN_OFF`. */
     cover: CoverSignal? = null,
+    systemKeyguardSuppressed: () -> Boolean = { false },
 ) {
     val playbackState by playerViewModel.stablePlayerState
         .collectAsStateWithLifecycle(initialValue = StablePlayerState())
@@ -87,6 +88,7 @@ fun DapLockSurface(
         onRevealingChange = onRevealingChange,
         modifier = modifier,
         cover = cover,
+        systemKeyguardSuppressed = systemKeyguardSuppressed,
     )
     }
 }

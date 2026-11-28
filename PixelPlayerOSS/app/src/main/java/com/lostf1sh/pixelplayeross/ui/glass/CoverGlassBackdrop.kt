@@ -145,7 +145,7 @@ fun CoverGlassBackdrop(
     modifier: Modifier = Modifier,
     onFieldDrawn: () -> Unit = {},
 ) {
-    Box(modifier.fillMaxSize().drawBehind { drawRect(base) }) {
+    Box(modifier.fillMaxSize().graphicsLayer().drawBehind { drawRect(base) }) {
         GlassFieldStack(crossfade, clock, onFieldDrawn)
         GlassScrimLayer(base, expansion)
     }

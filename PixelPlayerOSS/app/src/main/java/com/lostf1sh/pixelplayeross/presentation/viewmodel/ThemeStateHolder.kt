@@ -13,6 +13,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,6 +75,7 @@ class ThemeStateHolder @Inject constructor(
     private fun beginRequest(uri: String?): Long {
         if (latestRequestedUri != uri) requestGeneration++
         latestRequestedUri = uri
+        _currentCoverArtUri.value = uri
         return requestGeneration
     }
 
@@ -133,6 +135,8 @@ class ThemeStateHolder @Inject constructor(
     val currentAlbumArtColorSchemePair: StateFlow<ColorSchemePair?> = _currentAlbumArtColorSchemePair.asStateFlow()
     private val _currentAlbumArtUri = MutableStateFlow<String?>(null)
     val currentAlbumArtUri: StateFlow<String?> = _currentAlbumArtUri.asStateFlow()
+    private val _currentCoverArtUri = MutableStateFlow<String?>(null)
+    val currentCoverArtUri: StateFlow<String?> = _currentCoverArtUri.asStateFlow()
 
     private val _lavaLampColors = MutableStateFlow<ImmutableList<Color>>(persistentListOf())
     val lavaLampColors: StateFlow<ImmutableList<Color>> = _lavaLampColors.asStateFlow()
@@ -207,7 +211,8 @@ class ThemeStateHolder @Inject constructor(
             }
 
             val uriString = albumArtUriAsUri.toString()
-            val generation = if (!isPreload) beginRequest(uriString) else -1L
+            val publishCurrent = !isPreload && currentSongUriString == uriString
+            val generation = if (publishCurrent) beginRequest(uriString) else -1L
             var schemePair: ColorSchemePair?
             var attempts = 0
             do {
@@ -221,14 +226,16 @@ class ThemeStateHolder @Inject constructor(
                 // The listener changed the settings (or a regeneration of this cover began) while this was computed: what came back is
                 // for a configuration that is gone. While this is still the song that is playing, compute again under the current one
                 // rather than publish the old palette, or none.
-            } while (!isPreload && !(configCurrent(captured) && regenerationCurrent(captured)) && sameCover(captured) &&
+            } while (publishCurrent && !(configCurrent(captured) && regenerationCurrent(captured)) && sameCover(captured) &&
                 ++attempts < MAX_CONFIG_RETRIES
             )
 
-            if (!isPreload && currentSongUriString == uriString && isCurrentRequest(request)) {
+            if (publishCurrent && isCurrentRequest(request)) {
                 _currentAlbumArtColorSchemePair.value = schemePair
                 _currentAlbumArtUri.value = uriString
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             if (!isPreload && albumArtUriAsUri != null && currentSongUriString == albumArtUriAsUri.toString() &&
                 request?.let(::isCurrentRequest) == true

@@ -11,16 +11,15 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 
-/** B56 phase 3.4 (#24): three lyrics modes replace the "Lyrics under the cover" switch; the old boolean is read once. */
+/** B56 phase 3.4 (#24), updated in B80: two lyrics modes replace the "Lyrics under the cover" switch; the old boolean is read once, and stored "off" reads as FULL_PAGE. */
 class B56LyricsModeTest {
     @Test
-    fun `the three modes say what the player draws`() {
+    fun `the two modes say what the player draws`() {
+        assertThat(LyricsMode.entries).containsExactly(LyricsMode.OVER_COVER, LyricsMode.FULL_PAGE).inOrder()
         assertThat(LyricsMode.OVER_COVER.showsLinesOnPlayer).isTrue()
         assertThat(LyricsMode.OVER_COVER.hasLyricsPage).isTrue()
         assertThat(LyricsMode.FULL_PAGE.showsLinesOnPlayer).isFalse()
         assertThat(LyricsMode.FULL_PAGE.hasLyricsPage).isTrue()
-        assertThat(LyricsMode.OFF.showsLinesOnPlayer).isFalse()
-        assertThat(LyricsMode.OFF.hasLyricsPage).isFalse()
     }
 
     @Test
@@ -31,8 +30,9 @@ class B56LyricsModeTest {
     }
 
     @Test
-    fun `storage keys round trip and an unknown key is nothing`() {
+    fun `storage keys round trip, legacy off reads as full page, and an unknown key is nothing`() {
         for (mode in LyricsMode.entries) assertThat(LyricsMode.fromStorageKey(mode.storageKey)).isEqualTo(mode)
+        assertThat(LyricsMode.fromStorageKey("off")).isEqualTo(LyricsMode.FULL_PAGE)
         assertThat(LyricsMode.fromStorageKey("diagonal")).isNull()
         assertThat(LyricsMode.fromStorageKey(null)).isNull()
     }
@@ -66,12 +66,40 @@ class B56LyricsModeTest {
             val user = UserPreferencesRepository(dataStore = store, json = Json)
             store.edit { it[booleanPreferencesKey("lyrics_under_cover_v1")] = false }
 
-            user.setLyricsMode(LyricsMode.OFF)
-            assertThat(user.lyricsModeFlow.first()).isEqualTo(LyricsMode.OFF)
-            assertThat(store.data.first()[stringPreferencesKey("lyrics_mode_v1")]).isEqualTo("off")
+            user.setLyricsMode(LyricsMode.FULL_PAGE)
+            assertThat(user.lyricsModeFlow.first()).isEqualTo(LyricsMode.FULL_PAGE)
+            assertThat(store.data.first()[stringPreferencesKey("lyrics_mode_v1")]).isEqualTo("full_page")
 
             store.edit { it[booleanPreferencesKey("lyrics_under_cover_v1")] = true }       // a restored old backup does not undo the choice
-            assertThat(user.lyricsModeFlow.first()).isEqualTo(LyricsMode.OFF)
+            assertThat(user.lyricsModeFlow.first()).isEqualTo(LyricsMode.FULL_PAGE)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a stored off value or restored backup with off reads as full page without crashing`() = runTest {
+        val dir = Files.createTempDirectory("b80-lyrics-mode-off")
+        try {
+            val store = store(backgroundScope, dir)
+            val user = UserPreferencesRepository(dataStore = store, json = Json)
+            store.edit { it[stringPreferencesKey("lyrics_mode_v1")] = "off" }
+            assertThat(user.lyricsModeFlow.first()).isEqualTo(LyricsMode.FULL_PAGE)
+
+            user.setLyricsMode(LyricsMode.OVER_COVER)
+            assertThat(user.lyricsModeFlow.first()).isEqualTo(LyricsMode.OVER_COVER)
+
+            user.importPreferencesFromBackup(
+                entries = listOf(
+                    PreferenceBackupEntry(
+                        key = "lyrics_mode_v1",
+                        type = "string",
+                        stringValue = "off"
+                    )
+                ),
+                clearExisting = true
+            )
+            assertThat(user.lyricsModeFlow.first()).isEqualTo(LyricsMode.FULL_PAGE)
         } finally {
             dir.toFile().deleteRecursively()
         }

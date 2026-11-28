@@ -102,4 +102,15 @@ class SyncWorkerRequestTest {
 
         assertEquals(119L, incrementalFetchTimestampSeconds(lastSyncMs))
     }
+
+    @Test
+    fun `automatic sync requests carry deferrable tag while listener requests do not`() {
+        val startup = SyncWorker.startUpSyncWork()
+        val autoIncremental = SyncWorker.incrementalSyncWork(runMaintenance = false)
+        val listenerRefresh = SyncWorker.incrementalSyncWork(runMaintenance = false, requestedByListener = true)
+
+        assertTrue(startup.tags.contains(SyncWorker.TAG_AUTOMATIC_DEFERRABLE))
+        assertTrue(autoIncremental.tags.contains(SyncWorker.TAG_AUTOMATIC_DEFERRABLE))
+        assertFalse(listenerRefresh.tags.contains(SyncWorker.TAG_AUTOMATIC_DEFERRABLE))
+    }
 }

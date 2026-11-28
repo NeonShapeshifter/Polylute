@@ -37,6 +37,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import android.content.ComponentCallbacks2
+import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.unit.dp
 import com.atilika.kuromoji.ipadic.Tokenizer
 import net.sourceforge.pinyin4j.PinyinHelper
@@ -56,15 +58,38 @@ import kotlin.math.max
 import kotlin.math.sin
 
 object MultiLangRomanizer {
-    private val kuromojiTokenizer: Tokenizer? by lazy {
-        try {
-            Thread.currentThread().contextClassLoader = MultiLangRomanizer::class.java.classLoader
-            Tokenizer()
-        } catch (e: Throwable) {
-            Timber.e(e)
-            null
+    private val kuromojiLock = Any()
+
+    @Volatile
+    private var kuromojiTokenizer: Tokenizer? = null
+
+    private fun getOrCreateKuromojiTokenizer(): Tokenizer? {
+        kuromojiTokenizer?.let { return it }
+        return synchronized(kuromojiLock) {
+            kuromojiTokenizer ?: try {
+                Thread.currentThread().contextClassLoader = MultiLangRomanizer::class.java.classLoader
+                Tokenizer().also { kuromojiTokenizer = it }
+            } catch (e: Throwable) {
+                Timber.e(e)
+                null
+            }
         }
     }
+
+    @Suppress("DEPRECATION")
+    fun trimMemory(level: Int) {
+        if (
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            synchronized(kuromojiLock) {
+                kuromojiTokenizer = null
+            }
+        }
+    }
+
+    @VisibleForTesting
+    internal fun isKuromojiLoadedForTest(): Boolean = kuromojiTokenizer != null
 
     private val HANGUL_ROMAJA_MAP = mapOf(
         "cho" to mapOf("ᄀ" to "g", "ᄁ" to "kk", "ᄂ" to "n", "ᄃ" to "d", "ᄄ" to "tt", "ᄅ" to "r", "ᄆ" to "m", "ᄇ" to "b", "ᄈ" to "pp", "ᄉ" to "s", "ᄊ" to "ss", "ᄋ" to "", "ᄌ" to "j", "ᄍ" to "jj", "ᄎ" to "ch", "ᄏ" to "k", "ᄐ" to "t", "ᄑ" to "p", "ᄒ" to "h"),
@@ -140,7 +165,7 @@ object MultiLangRomanizer {
     private fun isMacedonian(text: String) = text.any { MACEDONIAN_CYRILLIC_LETTERS.contains(it.toString()) || MACEDONIAN_SPECIFIC_CYRILLIC_LETTERS.contains(it.toString()) } && text.all { MACEDONIAN_CYRILLIC_LETTERS.contains(it.toString()) || MACEDONIAN_SPECIFIC_CYRILLIC_LETTERS.contains(it.toString()) || !it.toString().matches("[\\u0400-\\u04FF]".toRegex()) }
 
     fun romanizeJapanese(japaneseText: String): String? {
-        val tokenizer = kuromojiTokenizer ?: return null
+        val tokenizer = getOrCreateKuromojiTokenizer() ?: return null
 
         return try {
             val tokens = tokenizer.tokenize(japaneseText)

@@ -453,11 +453,17 @@ class MediaStoreSongRepository @Inject constructor(
         )
     }
 
-    private val defaultPagingConfig = androidx.paging.PagingConfig(
-        pageSize = 50,
-        enablePlaceholders = true,
-        maxSize = 250
-    )
+    private val defaultPagingConfig = LIBRARY_SONGS_PAGING_CONFIG
+
+    companion object {
+        internal val LIBRARY_SONGS_PAGING_CONFIG = androidx.paging.PagingConfig(
+            pageSize = 80,
+            prefetchDistance = 80,
+            initialLoadSize = 240,
+            enablePlaceholders = true,
+            maxSize = androidx.paging.PagingConfig.MAX_SIZE_UNBOUNDED,
+        )
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun getPaginatedSongs(sortOption: com.lostf1sh.pixelplayeross.data.model.SortOption, storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter): Flow<PagingData<Song>> {

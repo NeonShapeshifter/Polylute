@@ -84,6 +84,8 @@ import com.lostf1sh.pixelplayeross.data.worker.SyncManager
 import com.lostf1sh.pixelplayeross.utils.AppShortcutManager
 import com.lostf1sh.pixelplayeross.utils.ValidatedLyricsImport
 import com.lostf1sh.pixelplayeross.utils.PlayOrder
+import com.lostf1sh.pixelplayeross.data.model.StorageFilter
+import com.lostf1sh.pixelplayeross.data.service.player.hasQueueNeighbour
 import com.lostf1sh.pixelplayeross.utils.QueueUtils
 import com.lostf1sh.pixelplayeross.utils.MediaItemBuilder
 import com.lostf1sh.pixelplayeross.utils.LocalArtworkUri
@@ -123,6 +125,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -130,7 +133,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.util.Locale
@@ -375,6 +377,9 @@ class PlayerViewModel @Inject constructor(
             initialValue = persistentListOf()
         )
 
+    private val _nextQueueItem = MutableStateFlow<MediaItem?>(null)
+    internal val nextQueueItem = _nextQueueItem.asStateFlow()
+
     val stablePlayerState: StateFlow<StablePlayerState> = playbackStateHolder.stablePlayerState
     val albumArtPaletteStyle: StateFlow<AlbumArtPaletteStyle> = themePreferencesRepository
         .albumArtPaletteStyleFlow
@@ -526,6 +531,7 @@ class PlayerViewModel @Inject constructor(
     val currentAlbumArtColorSchemePair: StateFlow<ColorSchemePair?> = themeStateHolder.currentAlbumArtColorSchemePair
     val activePlayerColorSchemePair: StateFlow<ColorSchemePair?> = themeStateHolder.activePlayerColorSchemePair
     val currentThemedAlbumArtUri: StateFlow<String?> = themeStateHolder.currentAlbumArtUri
+    val currentCoverArtUri: StateFlow<String?> = themeStateHolder.currentCoverArtUri
 
     val playerThemePreference: StateFlow<String> = themePreferencesRepository.playerThemePreferenceFlow
         .stateIn(
@@ -753,6 +759,45 @@ class PlayerViewModel @Inject constructor(
     private var directPlaybackJob: Job? = null
     private var directPlaybackToken: Long = 0L
     private var pendingQueueSegmentsJob: Job? = null
+    private var stagedQueue: StagedQueue? = null
+    private var verifiedQueueSelection: VerifiedQueueSelection? = null
+
+    private data class StagedQueue(val songs: List<Song>, val plan: QueueLoadPlan)
+    private data class VerifiedQueueSelection(val sortedIds: List<Long>, val revision: Any, val stage: StagedQueue?)
+    private var inFlightFullQueueKey: FullQueueActionKey? = null
+    private var inFlightDirectKey: FullQueueActionKey? = null
+    private var pendingDirectHandoffKey: FullQueueActionKey? = null
+    private val _isPreparingFullQueuePlayback = MutableStateFlow(false)
+    val isPreparingFullQueuePlayback: StateFlow<Boolean> = _isPreparingFullQueuePlayback.asStateFlow()
+
+    private sealed interface FullQueueActionKey {
+        data class ShuffleLibrary(val sortOption: SortOption, val storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter) : FullQueueActionKey
+        data class ShuffleFavorites(val sortOption: SortOption, val storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter) : FullQueueActionKey
+        data object ShuffleTile : FullQueueActionKey
+        data class PlayLibraryFromStart(val sortOption: SortOption, val storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter) : FullQueueActionKey
+        data class PlayFavoritesFromStart(val sortOption: SortOption, val storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter) : FullQueueActionKey
+        data class PlayFromLibrarySong(val songId: String, val sortOption: SortOption, val storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter) : FullQueueActionKey
+        data class PlayFromFavoritesSong(val songId: String, val sortOption: SortOption, val storageFilter: com.lostf1sh.pixelplayeross.data.model.StorageFilter) : FullQueueActionKey
+        data object ShuffleRandomAlbum : FullQueueActionKey
+        data object ShuffleRandomArtist : FullQueueActionKey
+        data object ShuffleRandomGenre : FullQueueActionKey
+    }
+
+    private fun isFullQueueActionInFlight(actionKey: FullQueueActionKey): Boolean {
+        if (fullQueuePlaybackJob?.isActive == true && inFlightFullQueueKey == actionKey) {
+            return true
+        }
+        if (directPlaybackJob?.isActive == true && inFlightDirectKey == actionKey) {
+            return true
+        }
+        return false
+    }
+
+    private fun updatePreparingFullQueuePlayback() {
+        _isPreparingFullQueuePlayback.value =
+            (fullQueuePlaybackJob?.isActive == true && inFlightFullQueueKey != null) ||
+                (directPlaybackJob?.isActive == true && inFlightDirectKey != null)
+    }
 
     fun requestLocateCurrentSong() {
         val currentSong = stablePlayerState.value.currentSong ?: return
@@ -817,12 +862,18 @@ class PlayerViewModel @Inject constructor(
         updatesLastPlaylistShortcut: Boolean = true,
         source: ListenSource = LibrarySource,
     ) {
+        val actionKey = FullQueueActionKey.PlayFromLibrarySong(
+            songId = song.id,
+            sortOption = libraryStateHolder.currentSongSortOption.value,
+            storageFilter = libraryStateHolder.currentStorageFilter.value,
+        )
         launchLatestFullQueuePlayback(
             song = song,
             queueName = queueName,
             updatesLastPlaylistShortcut = updatesLastPlaylistShortcut,
             failureMessage = "Failed to build full library queue for songId=%s",
             source = source,
+            actionKey = actionKey,
         ) {
             songIdsInLibraryOrder()
         }
@@ -833,12 +884,18 @@ class PlayerViewModel @Inject constructor(
      * query for that list (which also applies the allowed/blocked folders). Every button that plays "the library" asks here, so a
      * tap on a row, Play, Shuffle, the tile and the locate button all name the same list in the same order.
      */
-    private suspend fun songIdsInLibraryOrder(): List<Long> = filterLibrarySongIds(
-        musicRepository.getSongIdsSorted(libraryStateHolder.currentSongSortOption.value, libraryStateHolder.currentStorageFilter.value), LibraryTabId.SONGS,
+    private suspend fun songIdsInLibraryOrder(
+        sort: SortOption = libraryStateHolder.currentSongSortOption.value,
+        storage: StorageFilter = libraryStateHolder.currentStorageFilter.value,
+    ): List<Long> = filterLibrarySongIds(
+        musicRepository.getSongIdsSorted(sort, storage), LibraryTabId.SONGS,
     )
 
-    private suspend fun songIdsInLikedOrder(): List<Long> = filterLibrarySongIds(
-        musicRepository.getFavoriteSongIdsSorted(libraryStateHolder.currentFavoriteSortOption.value, libraryStateHolder.currentStorageFilter.value), LibraryTabId.LIKED,
+    private suspend fun songIdsInLikedOrder(
+        sort: SortOption = libraryStateHolder.currentFavoriteSortOption.value,
+        storage: StorageFilter = libraryStateHolder.currentStorageFilter.value,
+    ): List<Long> = filterLibrarySongIds(
+        musicRepository.getFavoriteSongIdsSorted(sort, storage), LibraryTabId.LIKED,
     )
 
     /**
@@ -856,6 +913,10 @@ class PlayerViewModel @Inject constructor(
         queueName = context.getString(R.string.tab_library),
         failureMessage = "Failed to build full library queue for songId=%s",
         source = LibrarySource,
+        actionKey = FullQueueActionKey.PlayLibraryFromStart(
+            libraryStateHolder.currentSongSortOption.value,
+            libraryStateHolder.currentStorageFilter.value,
+        ),
     ) {
         songIdsInLibraryOrder()
     }
@@ -865,6 +926,10 @@ class PlayerViewModel @Inject constructor(
         queueName = "Liked Songs",
         failureMessage = "Failed to build favorites queue for songId=%s",
         source = LikedSource,
+        actionKey = FullQueueActionKey.PlayFavoritesFromStart(
+            libraryStateHolder.currentFavoriteSortOption.value,
+            libraryStateHolder.currentStorageFilter.value,
+        ),
     ) {
         songIdsInLikedOrder()
     }
@@ -873,20 +938,60 @@ class PlayerViewModel @Inject constructor(
         queueName: String,
         failureMessage: String,
         source: ListenSource,
+        actionKey: FullQueueActionKey,
         sortedIdsProvider: suspend () -> List<Long>,
     ) {
-        viewModelScope.launch {
-            val sortedIds = sortedIdsProvider()
-            val firstId = sortedIds.firstOrNull() ?: return@launch
-            val firstSong = musicRepository.getSong(firstId.toString()).first() ?: return@launch
-            launchLatestFullQueuePlayback(
-                song = firstSong,
-                queueName = queueName,
-                updatesLastPlaylistShortcut = true,
-                failureMessage = failureMessage,
-                source = source,
-            ) { sortedIds }
+        if (isFullQueueActionInFlight(actionKey)) {
+            Timber.tag("QueueLoad").d("Coalescing duplicate in-flight play-from-start request for %s", queueName)
+            return
         }
+        cancelPendingFullQueuePlayback()
+        cancelPendingDirectPlaybackBuild()
+        val requestToken = fullQueuePlaybackToken
+        inFlightFullQueueKey = actionKey
+
+        fullQueuePlaybackJob = viewModelScope.launch {
+            try {
+                val sortedIds = sortedIdsProvider()
+                throwIfFullQueuePlaybackRequestIsStale(requestToken)
+                val firstId = sortedIds.firstOrNull() ?: return@launch
+                val firstSong = libraryStateHolder.allSongsById.value[firstId.toString()]
+                    ?: musicRepository.getSong(firstId.toString()).first()
+                    ?: return@launch
+                val resetShuffle = !userPreferencesRepository.persistentShuffleEnabledFlow.first()
+                throwIfFullQueuePlaybackRequestIsStale(requestToken)
+
+                if (reuseLoadedQueueIfSameList(firstSong, sortedIds, requestToken, resetShuffle)) {
+                    resetPredictiveBackState()
+                    return@launch
+                }
+
+                val fullQueue = resolvePlaybackQueueFromSortedIds(sortedIds)
+                throwIfFullQueuePlaybackRequestIsStale(requestToken)
+
+                playSongs(
+                    songsToPlay = fullQueue.ifEmpty { listOf(firstSong) },
+                    startSong = firstSong,
+                    queueName = queueName,
+                    source = source,
+                )
+                resetPredictiveBackState()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (requestToken != fullQueuePlaybackToken) {
+                    return@launch
+                }
+                Timber.e(error, failureMessage, "start")
+            } finally {
+                if (requestToken == fullQueuePlaybackToken) {
+                    fullQueuePlaybackJob = null
+                    inFlightFullQueueKey = null
+                    updatePreparingFullQueuePlayback()
+                }
+            }
+        }
+        updatePreparingFullQueuePlayback()
     }
 
     fun showAndPlaySongFromFavorites(
@@ -894,12 +999,18 @@ class PlayerViewModel @Inject constructor(
         queueName: String = "Liked Songs",
         updatesLastPlaylistShortcut: Boolean = true
     ) {
+        val actionKey = FullQueueActionKey.PlayFromFavoritesSong(
+            songId = song.id,
+            sortOption = libraryStateHolder.currentFavoriteSortOption.value,
+            storageFilter = libraryStateHolder.currentStorageFilter.value,
+        )
         launchLatestFullQueuePlayback(
             song = song,
             queueName = queueName,
             updatesLastPlaylistShortcut = updatesLastPlaylistShortcut,
             failureMessage = "Failed to build favorites queue for songId=%s",
             source = LikedSource,
+            actionKey = actionKey,
         ) {
             songIdsInLikedOrder()
         }
@@ -915,11 +1026,17 @@ class PlayerViewModel @Inject constructor(
         updatesLastPlaylistShortcut: Boolean,
         failureMessage: String,
         source: ListenSource? = null,
+        actionKey: FullQueueActionKey? = null,
         sortedIdsProvider: suspend () -> List<Long>
     ) {
+        if (actionKey != null && isFullQueueActionInFlight(actionKey)) {
+            Timber.tag("QueueLoad").d("Coalescing duplicate in-flight playback request for songId=%s", song.id)
+            return
+        }
         cancelPendingFullQueuePlayback()
-        cancelPendingDirectPlayback()
+        cancelPendingDirectPlaybackBuild()
         val requestToken = fullQueuePlaybackToken
+        inFlightFullQueueKey = actionKey
 
         fullQueuePlaybackJob = viewModelScope.launch {
             try {
@@ -961,8 +1078,15 @@ class PlayerViewModel @Inject constructor(
                     cancelPendingQueueBuild = false,
                     source = source,
                 )
+            } finally {
+                if (requestToken == fullQueuePlaybackToken) {
+                    fullQueuePlaybackJob = null
+                    inFlightFullQueueKey = null
+                    updatePreparingFullQueuePlayback()
+                }
             }
         }
+        updatePreparingFullQueuePlayback()
     }
 
     /**
@@ -973,29 +1097,69 @@ class PlayerViewModel @Inject constructor(
      * resolving them). A queue the engine is holding as a window around the current song is searched
      * inside that window; a song outside it is not in the player, so the caller rebuilds as before.
      */
-    private suspend fun reuseLoadedQueueIfSameList(song: Song, sortedIds: List<Long>, requestToken: Long): Boolean {
+    private suspend fun reuseLoadedQueueIfSameList(
+        song: Song,
+        sortedIds: List<Long>,
+        requestToken: Long,
+        resetShuffle: Boolean = false,
+    ): Boolean {
         val controller = mediaController ?: return false
         if (!controller.isConnected || dualPlayerEngine.isTransitionRunning()) return false
-        val queue = _playerUiState.value.currentPlaybackQueue
-        // B24-Q2: comparing 4,870 ids is work a media-next never does, and it ran on the main thread in the tap's frame. The queue is
-        // immutable, so the comparison and the position of the song in it go off the main thread; what touches the controller stays.
-        val indexInQueue = withContext(Dispatchers.Default) {
-            if (LoadedQueueReuse.sameList(queue.map { it.id }, sortedIds)) queue.indexOfFirst { it.id == song.id } else -1
+        if (resetShuffle && dualPlayerEngine.isUsingWindowedQueue() && dualPlayerEngine.isShuffleEnabled) return false
+        val stage = stagedQueue
+        val queue = stage?.songs ?: _playerUiState.value.currentPlaybackQueue
+        val baseTimeline = if (stage == null && !dualPlayerEngine.isUsingWindowedQueue()) {
+            controller.currentTimeline.takeIf { it.windowCount == sortedIds.size }
+        } else {
+            null
+        }
+        val queueRevision = dualPlayerEngine.queueRevision
+        val verified = verifiedQueueSelection
+        val hasVerifiedOrder = (stage != null || baseTimeline != null) && verified != null &&
+            verified.sortedIds === sortedIds && verified.revision === queueRevision && verified.stage === stage
+        // Compare each library order and player queue revision once. Later taps can seek even
+        // while the background dispatcher is busy handling the previous track.
+        val indexInQueue = if (hasVerifiedOrder) {
+            song.id.toLongOrNull()?.let(sortedIds::indexOf) ?: -1
+        } else {
+            withContext(Dispatchers.Default) {
+                if (baseTimeline != null) {
+                    LoadedQueueReuse.indexInMatchingTimeline(baseTimeline, sortedIds, song.id)
+                } else if (LoadedQueueReuse.sameList(queue.map { it.id }, sortedIds)) {
+                    queue.indexOfFirst { it.id == song.id }
+                } else {
+                    -1
+                }
+            }
         }
         throwIfFullQueuePlaybackRequestIsStale(requestToken)
         if (indexInQueue == -1) return false
         // What was compared must still be what the app holds, and the player must still be in a state to be asked.
-        if (queue !== _playerUiState.value.currentPlaybackQueue) return false
-        if (!controller.isConnected || dualPlayerEngine.isTransitionRunning()) return false
+        when {
+            stage != null -> if (stage !== stagedQueue) return false
+            baseTimeline != null -> if (queueRevision !== dualPlayerEngine.queueRevision) return false
+            else -> if (queue !== _playerUiState.value.currentPlaybackQueue) return false
+        }
+        if (controller !== mediaController || !controller.isConnected || dualPlayerEngine.isTransitionRunning()) return false
+        if (stage != null || baseTimeline != null) verifiedQueueSelection = VerifiedQueueSelection(sortedIds, queueRevision, stage)
 
         // Named in the trace and logged (`SongChange: PlayerViewModel.tapReuseSeek took N ms`) when it is slow: this is the part of the
         // tap that asks the controller, after the comparison above.
         return timedSection("PlayerViewModel.tapReuseSeek") {
-            val directIndex = controller.resolveReusablePlaybackTargetIndex(
-                songIndexInQueue = indexInQueue,
-                songId = song.id
-            )
-            val windowIndex = if (directIndex == null && dualPlayerEngine.isUsingWindowedQueue()) {
+            val directIndex = when {
+                stage != null -> {
+                    val timelineIndex = stage.plan.attachedIndex(indexInQueue, controller.mediaItemCount)
+                    timelineIndex?.takeIf { controller.getMediaItemAt(it).mediaId == song.id }
+                }
+                baseTimeline != null -> indexInQueue.takeIf {
+                    it < controller.mediaItemCount && controller.getMediaItemAt(it).mediaId == song.id
+                }
+                else -> controller.resolveReusablePlaybackTargetIndex(
+                    songIndexInQueue = indexInQueue,
+                    songId = song.id
+                )
+            }
+            val windowIndex = if (stage == null && directIndex == null && dualPlayerEngine.isUsingWindowedQueue()) {
                 LoadedQueueReuse.indexInWindow(
                     count = controller.mediaItemCount,
                     mediaIdAt = { index -> runCatching { controller.getMediaItemAt(index).mediaId }.getOrNull() },
@@ -1007,19 +1171,89 @@ class PlayerViewModel @Inject constructor(
             val targetIndex = directIndex ?: windowIndex ?: return@timedSection false
 
             Timber.tag("QueueLoad").i(
-                "Tap on %s reuses the loaded queue (%d songs): seek to index %d, no rebuild",
-                song.id, queue.size, targetIndex
+                "Tap on %s reuses the loaded queue (%d songs): seek to index %d, no rebuild (verified=%s)",
+                song.id, sortedIds.size, targetIndex, hasVerifiedOrder
             )
             cancelPendingDirectPlaybackBuild()
+            if (resetShuffle) setShuffleEnabled(false)
             playLoadedControllerItem(controller, targetIndex)
             true
         }
+    }
+
+    /**
+     * Shuffling changes play order. The player's timeline still holds the library order, so it
+     * can be reused even when the queue screen is already showing a shuffled list.
+     */
+    private suspend fun reuseShuffledQueueIfSameList(
+        sortedIds: List<Long>,
+        queueName: String,
+        source: ListenSource,
+        requestToken: Long,
+    ): Boolean {
+        val controller = mediaController ?: return false
+        if (!controller.isConnected || dualPlayerEngine.isTransitionRunning() || dualPlayerEngine.isUsingWindowedQueue()) return false
+        if (sortedIds.isEmpty() || pendingQueueSegmentsJob?.isActive == true) return false
+        val master = dualPlayerEngine.masterPlayer
+        val revision = dualPlayerEngine.queueRevision
+        val timeline = master.currentTimeline
+        if (timeline.windowCount != sortedIds.size || controller.mediaItemCount != sortedIds.size) return false
+
+        val displayedQueue = _playerUiState.value.currentPlaybackQueue
+        val librarySongs = libraryStateHolder.allSongsById.value
+        val queue = withContext(Dispatchers.Default) {
+            val displayedSongs = displayedQueue.associateBy { it.id }
+            val window = Timeline.Window()
+            sortedIds.mapIndexed { index, id ->
+                val mediaId = timeline.getWindow(index, window).mediaItem.mediaId
+                if (mediaId != id.toString()) return@withContext null
+                displayedSongs[mediaId] ?: librarySongs[mediaId] ?: return@withContext null
+            }
+        } ?: return false
+
+        val deal = queueStateHolder.dealShuffledQueue(queue, startAtZero = true) ?: return false
+        throwIfFullQueuePlaybackRequestIsStale(requestToken)
+        if (controller !== mediaController || !controller.isConnected || dualPlayerEngine.isTransitionRunning()) return false
+        if (master !== dualPlayerEngine.masterPlayer || revision !== dualPlayerEngine.queueRevision) return false
+        val targetIndex = deal.startIndex
+        if (targetIndex !in 0 until controller.mediaItemCount) return false
+        val mediaIdAtTarget = runCatching { controller.getMediaItemAt(targetIndex).mediaId }.getOrNull()
+        if (mediaIdAtTarget != deal.startSong.id) return false
+
+        Timber.tag("QueueLoad").i(
+            "Shuffle \"%s\" reuses the loaded queue (%d songs): new play order, seek to index %d",
+            queueName,
+            queue.size,
+            targetIndex,
+        )
+        cancelPendingDirectPlaybackBuild()
+        listeningStatsTracker.noteUserDeparture(TrackEndReason.USER_SELECTED_OTHER)
+        listeningStatsTracker.setQueueSource(source)
+        viewModelScope.launch { userPreferencesRepository.setShuffleOn(true) }
+        dualPlayerEngine.cancelNext()
+        setShuffleEnabled(true)
+        dualPlayerEngine.setPlayOrder(deal.order)
+        playLoadedControllerItem(controller, targetIndex)
+        playbackStateHolder.updateStablePlayerState {
+            it.copy(
+                currentSong = deal.startSong,
+                queueConfirmedEmpty = false,
+                currentMediaItemIndex = playbackStateHolder.queuePositionOf(dualPlayerEngine.masterPlayer),
+                isPlaying = true,
+                playWhenReady = true,
+                totalDuration = deal.startSong.duration.coerceAtLeast(0L),
+            )
+        }
+        _isSheetVisible.value = true
+        return true
     }
 
     private fun cancelPendingFullQueuePlayback() {
         fullQueuePlaybackToken += 1L
         fullQueuePlaybackJob?.cancel()
         fullQueuePlaybackJob = null
+        inFlightFullQueueKey = null
+        updatePreparingFullQueuePlayback()
     }
 
     private fun throwIfFullQueuePlaybackRequestIsStale(requestToken: Long) {
@@ -1029,16 +1263,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun beginDirectPlaybackRequest(): Long {
-        directPlaybackToken += 1L
-        directPlaybackJob?.cancel()
-        directPlaybackJob = null
-        pendingQueueSegmentsJob?.cancel()
-        pendingQueueSegmentsJob = null
+        cancelPendingDirectPlaybackBuild()
         return directPlaybackToken
     }
 
-    private fun cancelPendingDirectPlayback() {
-        cancelPendingDirectPlaybackBuild()
+    private fun cancelPendingQueueSegments() {
+        stagedQueue = null
         pendingQueueSegmentsJob?.cancel()
         pendingQueueSegmentsJob = null
     }
@@ -1047,6 +1277,8 @@ class PlayerViewModel @Inject constructor(
         directPlaybackToken += 1L
         directPlaybackJob?.cancel()
         directPlaybackJob = null
+        inFlightDirectKey = null
+        updatePreparingFullQueuePlayback()
     }
 
     private fun throwIfDirectPlaybackRequestIsStale(requestToken: Long) {
@@ -1059,50 +1291,51 @@ class PlayerViewModel @Inject constructor(
         if (sortedIds.isEmpty()) return emptyList()
 
         val cachedSongsById = libraryStateHolder.allSongsById.value
-        val missingIds = ArrayList<String>()
-        val cachedQueue = ArrayList<Song>(sortedIds.size)
-        var orderedIds: List<String> = emptyList()
+        var missingIds: ArrayList<String>? = null
+        val cachedQueue = persistentListOf<Song>().builder()
 
         withContext(Dispatchers.Default) {
             // B24-Q1: "shuffle all" names the whole library here; 4,870 `toString`s are not the main thread's to do.
-            orderedIds = sortedIds.map(Long::toString)
-            orderedIds.forEach { songId ->
+            for (i in sortedIds.indices) {
+                val songId = sortedIds[i].toString()
                 val cachedSong = cachedSongsById[songId]
                 if (cachedSong != null) {
-                    cachedQueue.add(cachedSong)
+                    if (missingIds == null) {
+                        cachedQueue.add(cachedSong)
+                    }
                 } else {
-                    missingIds.add(songId)
+                    val missing = missingIds ?: ArrayList<String>().also { missingIds = it }
+                    missing.add(songId)
                 }
             }
         }
 
-        if (missingIds.isEmpty()) {
-            return cachedQueue
-        }
+        val unresolvedIds = missingIds ?: return cachedQueue.build()
 
-        val missingSongsById = getSongsByIdsChunked(missingIds).associateBy { it.id }
+        val missingSongsById = getSongsByIdsChunked(unresolvedIds).associateBy { it.id }
         return withContext(Dispatchers.Default) {
-            val finalQueue = ArrayList<Song>(orderedIds.size)
-            orderedIds.forEach { songId ->
+            val finalQueue = persistentListOf<Song>().builder()
+            for (i in sortedIds.indices) {
+                val songId = sortedIds[i].toString()
                 val resolvedSong = cachedSongsById[songId] ?: missingSongsById[songId]
                 if (resolvedSong != null) {
                     finalQueue.add(resolvedSong)
                 }
             }
-            finalQueue
+            finalQueue.build()
         }
     }
 
     private suspend fun getSongsByIdsChunked(songIds: List<String>): List<Song> {
         if (songIds.isEmpty()) return emptyList()
         if (songIds.size <= SONG_ID_QUERY_CHUNK_SIZE) {
-            return musicRepository.getSongsByIds(songIds).first()
+            return musicRepository.getSongsByIdsOnce(songIds)
         }
 
         return withContext(Dispatchers.IO) {
             buildList(songIds.size) {
                 songIds.chunked(SONG_ID_QUERY_CHUNK_SIZE).forEach { chunk ->
-                    addAll(musicRepository.getSongsByIds(chunk).first())
+                    addAll(musicRepository.getSongsByIdsOnce(chunk))
                 }
             }
         }
@@ -1146,18 +1379,24 @@ class PlayerViewModel @Inject constructor(
         themeStateHolder.initialize(viewModelScope)
 
         viewModelScope.launch {
-            val snapshot = runCatching {
-                userPreferencesRepository.getPlaybackQueueSnapshotOnce()
-            }.getOrNull() ?: return@launch
+            val artworkUri = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val snapshot = runCatching {
+                    userPreferencesRepository.getPlaybackQueueSnapshotOnce()
+                }.getOrNull() ?: return@withContext null
 
-            val currentItem = if (snapshot.currentMediaId != null) {
-                snapshot.items.find { it.mediaId == snapshot.currentMediaId }
-            } else {
-                snapshot.items.getOrNull(snapshot.currentIndex)
+                val currentItem = if (snapshot.currentMediaId != null) {
+                    snapshot.items.getOrNull(snapshot.currentIndex)
+                        ?.takeIf { it.mediaId == snapshot.currentMediaId }
+                        ?: snapshot.items.find { it.mediaId == snapshot.currentMediaId }
+                } else {
+                    snapshot.items.getOrNull(snapshot.currentIndex)
+                } ?: return@withContext null
+
+                currentItem.artworkUri?.takeIf { it.isNotBlank() }
             } ?: return@launch
 
-            val artworkUri = currentItem.artworkUri?.takeIf { it.isNotBlank() } ?: return@launch
-
+            val liveState = stablePlayerState.value
+            if (liveState.currentSong != null || liveState.queueConfirmedEmpty) return@launch
             themeStateHolder.extractAndGenerateColorScheme(
                 albumArtUriAsUri = artworkUri.toUri(),
                 currentSongUriString = artworkUri,
@@ -1165,16 +1404,15 @@ class PlayerViewModel @Inject constructor(
             )
         }
 
-        stablePlayerState
-            .artworkRequests()
-            .onEach { artworkUri ->
+        viewModelScope.launch {
+            stablePlayerState.artworkRequests().collectLatest { artworkUri ->
                 themeStateHolder.extractAndGenerateColorScheme(
                     albumArtUriAsUri = artworkUri?.toUri(),
                     currentSongUriString = artworkUri,
                     isPreload = false
                 )
             }
-            .launchIn(viewModelScope)
+        }
 
         viewModelScope.launch {
             lyricsStateHolder.songUpdates.collect { update: Pair<com.lostf1sh.pixelplayeross.data.model.Song, com.lostf1sh.pixelplayeross.data.model.Lyrics?> ->
@@ -1623,7 +1861,15 @@ class PlayerViewModel @Inject constructor(
      */
     fun shuffleAllSongs(queueName: String = "All Songs (Shuffled)") {
         Timber.tag("ShuffleDebug").d("shuffleAllSongs called.")
-        shuffleSortedList(queueName, failureMessage = "Failed to build the shuffle-all queue") { songIdsInLibraryOrder() }
+        val actionKey = FullQueueActionKey.ShuffleLibrary(
+            libraryStateHolder.currentSongSortOption.value,
+            libraryStateHolder.currentStorageFilter.value,
+        )
+        shuffleSortedList(
+            queueName,
+            failureMessage = "Failed to build the shuffle-all queue",
+            actionKey = actionKey,
+        ) { songIdsInLibraryOrder() }
     }
 
     /**
@@ -1641,6 +1887,7 @@ class PlayerViewModel @Inject constructor(
             shuffleSortedList(
                 "All Songs (Shuffled)",
                 failureMessage = "Failed to build the shuffle-all queue from the tile",
+                actionKey = FullQueueActionKey.ShuffleTile,
                 onEmpty = {
                     Timber.w("[TileDebug] No songs found even after sync - library may be empty")
                     sendToast(context.getString(R.string.player_no_songs_in_library_toast))
@@ -1689,11 +1936,18 @@ class PlayerViewModel @Inject constructor(
         queueName: String,
         failureMessage: String,
         source: ListenSource = LibrarySource,
+        actionKey: FullQueueActionKey? = null,
         onEmpty: () -> Unit = {},
         sortedIdsProvider: suspend () -> List<Long>,
     ) {
+        if (actionKey != null && isFullQueueActionInFlight(actionKey)) {
+            Timber.tag("ShuffleDebug").d("Coalescing duplicate in-flight shuffle request for %s", queueName)
+            return
+        }
         cancelPendingFullQueuePlayback()
+        cancelPendingDirectPlaybackBuild()
         val requestToken = fullQueuePlaybackToken
+        inFlightFullQueueKey = actionKey
         // B31 P2.2: the phases of this press, logged once when the first timeline arrives.
         val timeline = ShuffleAllTimeline(queueName) { android.os.SystemClock.elapsedRealtime() }
 
@@ -1702,6 +1956,10 @@ class PlayerViewModel @Inject constructor(
                 val sortedIds = sortedIdsProvider()
                 timeline.mark("ids")
                 throwIfFullQueuePlaybackRequestIsStale(requestToken)
+                if (reuseShuffledQueueIfSameList(sortedIds, queueName, source, requestToken)) {
+                    resetPredictiveBackState()
+                    return@launch
+                }
                 val songs = resolvePlaybackQueueFromSortedIds(sortedIds)
                 timeline.mark("resolve")
                 throwIfFullQueuePlaybackRequestIsStale(requestToken)
@@ -1710,6 +1968,7 @@ class PlayerViewModel @Inject constructor(
                     return@launch
                 }
                 Timber.tag("QueueLoad").i("Shuffle \"%s\": %d songs, the base order is the list as the Library shows it", queueName, songs.size)
+                pendingDirectHandoffKey = actionKey
                 playSongsShuffled(songs, queueName, startAtZero = true, source = source, timeline = timeline)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1717,32 +1976,49 @@ class PlayerViewModel @Inject constructor(
                 if (requestToken != fullQueuePlaybackToken) return@launch
                 Timber.e(error, failureMessage)
                 sendToast(context.getString(R.string.player_no_songs_to_shuffle))
+            } finally {
+                pendingDirectHandoffKey = null
+                if (requestToken == fullQueuePlaybackToken) {
+                    fullQueuePlaybackJob = null
+                    inFlightFullQueueKey = null
+                    updatePreparingFullQueuePlayback()
+                }
             }
         }
+        updatePreparingFullQueuePlayback()
     }
 
     /** Liked > Shuffle: the liked songs in the order the Liked list shows them (its sort and filter), random on top. */
     fun shuffleFavoriteSongs() {
         Timber.tag("ShuffleDebug").d("shuffleFavoriteSongs called.")
-        shuffleSortedList("Liked Songs (Shuffled)", failureMessage = "Failed to build the shuffled favorites queue", source = LikedSource) {
+        val actionKey = FullQueueActionKey.ShuffleFavorites(
+            libraryStateHolder.currentFavoriteSortOption.value,
+            libraryStateHolder.currentStorageFilter.value,
+        )
+        shuffleSortedList(
+            "Liked Songs (Shuffled)",
+            failureMessage = "Failed to build the shuffled favorites queue",
+            source = LikedSource,
+            actionKey = actionKey,
+        ) {
             songIdsInLikedOrder()
         }
     }
 
     /** The random choice is the order of complete blocks, never the order inside one. */
-    fun shuffleRandomAlbum() = shuffleSourceBlocks(R.string.shuffle_all_albums) {
+    fun shuffleRandomAlbum() = shuffleSourceBlocks(R.string.shuffle_all_albums, FullQueueActionKey.ShuffleRandomAlbum) {
         libraryStateHolder.albums.value.map { album ->
             ListenSource(ListenSourceKind.ALBUM, album.id.toString()) to musicRepository.getSongsForAlbum(album.id).first()
         }
     }
 
-    fun shuffleRandomArtist() = shuffleSourceBlocks(R.string.shuffle_all_artists) {
+    fun shuffleRandomArtist() = shuffleSourceBlocks(R.string.shuffle_all_artists, FullQueueActionKey.ShuffleRandomArtist) {
         libraryStateHolder.artists.value.map { artist ->
             ListenSource(ListenSourceKind.ARTIST, artist.id.toString()) to musicRepository.getSongsForArtist(artist.id).first()
         }
     }
 
-    fun shuffleRandomGenre() = shuffleSourceBlocks(R.string.shuffle_all_genres) {
+    fun shuffleRandomGenre() = shuffleSourceBlocks(R.string.shuffle_all_genres, FullQueueActionKey.ShuffleRandomGenre) {
         musicRepository.getGenres().first().map { genre ->
             ListenSource(ListenSourceKind.GENRE, genre.id) to musicRepository.getMusicByGenre(genre.name).first()
         }
@@ -1750,32 +2026,48 @@ class PlayerViewModel @Inject constructor(
 
     private fun shuffleSourceBlocks(
         @androidx.annotation.StringRes title: Int,
+        actionKey: FullQueueActionKey? = null,
         load: suspend () -> List<Pair<ListenSource, List<Song>>>,
     ) {
-        cancelPendingFullQueuePlayback()
-        val requestToken = fullQueuePlaybackToken
-        fullQueuePlaybackJob = viewModelScope.launch {
-            val queue = withContext(Dispatchers.IO) {
-                val repeatShared = userPreferencesRepository.repeatSharedSongsInShuffleFlow.first()
-                blockQueue(load().map { SourceSongBlock(it.first, it.second) }, repeatSharedSongs = repeatShared)
-            }
-            throwIfFullQueuePlaybackRequestIsStale(requestToken)
-            val songs = hydrateSongsIfNeeded(queue.songs)
-            throwIfFullQueuePlaybackRequestIsStale(requestToken)
-            if (songs.isEmpty()) return@launch
-            // The ordinary staged loader publishes the first window and the rest once each.
-            // Explicit false also overrides persistent shuffle for this already-ordered queue.
-            val origins = queue.blocks.flatMap { block ->
-                val name = when (block.source.kind) {
-                    ListenSourceKind.ALBUM -> libraryStateHolder.albums.value.firstOrNull { it.id.toString() == block.source.ref }?.title
-                    ListenSourceKind.ARTIST -> libraryStateHolder.artists.value.firstOrNull { it.id.toString() == block.source.ref }?.name
-                    ListenSourceKind.GENRE -> musicRepository.getGenres().first().firstOrNull { it.id == block.source.ref }?.name
-                    else -> null
-                }
-                List(block.songs.size) { PlaybackOrigin.of(block.source, name) }
-            }
-            internalPlaySongs(songs, songs.first(), context.getString(title), shuffle = false, source = queue.source, origins = retainBlockValues(queue.songs, songs, origins))
+        if (actionKey != null && isFullQueueActionInFlight(actionKey)) {
+            Timber.tag("ShuffleDebug").d("Coalescing duplicate in-flight source-block shuffle request")
+            return
         }
+        cancelPendingFullQueuePlayback()
+        cancelPendingDirectPlaybackBuild()
+        val requestToken = fullQueuePlaybackToken
+        inFlightFullQueueKey = actionKey
+        fullQueuePlaybackJob = viewModelScope.launch {
+            try {
+                val queue = withContext(Dispatchers.IO) {
+                    val repeatShared = userPreferencesRepository.repeatSharedSongsInShuffleFlow.first()
+                    blockQueue(load().map { SourceSongBlock(it.first, it.second) }, repeatSharedSongs = repeatShared)
+                }
+                throwIfFullQueuePlaybackRequestIsStale(requestToken)
+                val songs = hydrateSongsIfNeeded(queue.songs)
+                throwIfFullQueuePlaybackRequestIsStale(requestToken)
+                if (songs.isEmpty()) return@launch
+                // The ordinary staged loader publishes the first window and the rest once each.
+                // Explicit false also overrides persistent shuffle for this already-ordered queue.
+                val origins = queue.blocks.flatMap { block ->
+                    val name = when (block.source.kind) {
+                        ListenSourceKind.ALBUM -> libraryStateHolder.albums.value.firstOrNull { it.id.toString() == block.source.ref }?.title
+                        ListenSourceKind.ARTIST -> libraryStateHolder.artists.value.firstOrNull { it.id.toString() == block.source.ref }?.name
+                        ListenSourceKind.GENRE -> musicRepository.getGenres().first().firstOrNull { it.id == block.source.ref }?.name
+                        else -> null
+                    }
+                    List(block.songs.size) { PlaybackOrigin.of(block.source, name) }
+                }
+                internalPlaySongs(songs, songs.first(), context.getString(title), shuffle = false, source = queue.source, origins = retainBlockValues(queue.songs, songs, origins))
+            } finally {
+                if (requestToken == fullQueuePlaybackToken) {
+                    fullQueuePlaybackJob = null
+                    inFlightFullQueueKey = null
+                    updatePreparingFullQueuePlayback()
+                }
+            }
+        }
+        updatePreparingFullQueuePlayback()
     }
 
 
@@ -1804,14 +2096,6 @@ class PlayerViewModel @Inject constructor(
 
     fun updateQueueSheetVisibility(visible: Boolean) {
         _isQueueSheetVisible.value = visible
-    }
-
-    private fun resolveSortOption(
-        optionKey: String?,
-        allowed: Collection<SortOption>,
-        fallback: SortOption
-    ): SortOption {
-        return SortOption.fromStorageKey(optionKey, allowed, fallback)
     }
 
     private data class FolderSourceState(
@@ -1957,50 +2241,6 @@ class PlayerViewModel @Inject constructor(
             }
 
             viewModelScope.launch {
-                val initialSongSort = resolveSortOption(
-                    userPreferencesRepository.songsSortOptionFlow.first(),
-                    SortOption.SONGS,
-                    SortOption.SongTitleAZ
-                )
-                val initialAlbumSort = resolveSortOption(
-                    userPreferencesRepository.albumsSortOptionFlow.first(),
-                    SortOption.ALBUMS,
-                    SortOption.AlbumTitleAZ
-                )
-                val initialArtistSort = resolveSortOption(
-                    userPreferencesRepository.artistsSortOptionFlow.first(),
-                    SortOption.ARTISTS,
-                    SortOption.ArtistNameAZ
-                )
-                val initialFolderSort = resolveSortOption(
-                    userPreferencesRepository.foldersSortOptionFlow.first(),
-                    SortOption.FOLDERS,
-                    SortOption.FolderNameAZ
-                )
-                val initialLikedSort = resolveSortOption(
-                    userPreferencesRepository.likedSongsSortOptionFlow.first(),
-                    SortOption.LIKED,
-                    SortOption.LikedSongDateLiked
-                )
-
-                _playerUiState.update {
-                    it.copy(
-                        currentSongSortOption = initialSongSort,
-                        currentAlbumSortOption = initialAlbumSort,
-                        currentArtistSortOption = initialArtistSort,
-                        currentFolderSortOption = initialFolderSort,
-                        currentFavoriteSortOption = initialLikedSort
-                    )
-                }
-
-                sortSongs(initialSongSort, persist = false)
-                sortAlbums(initialAlbumSort, persist = false)
-                sortArtists(initialArtistSort, persist = false)
-                sortFolders(initialFolderSort, persist = false)
-                sortFavoriteSongs(initialLikedSort, persist = false)
-            }
-
-            viewModelScope.launch {
                 val isPersistent = userPreferencesRepository.persistentShuffleEnabledFlow.first()
                 if (isPersistent) {
                     val savedShuffle = userPreferencesRepository.isShuffleOnFlow.first()
@@ -2074,15 +2314,15 @@ class PlayerViewModel @Inject constructor(
 
             viewModelScope.launch {
                 combine(
-                    searchStateHolder.searchResults,
+                    searchStateHolder.searchResponse,
                     searchStateHolder.selectedSearchFilter,
                     searchStateHolder.searchHistory,
-                ) { results, filter, history ->
-                    Triple(results, filter, history)
-                }.collect { (results, filter, history) ->
+                ) { response, filter, history ->
+                    Triple(response, filter, history)
+                }.collect { (response, filter, history) ->
                     _playerUiState.update {
                         it.copy(
-                            searchResults = results,
+                            searchResponse = response,
                             selectedSearchFilter = filter,
                             searchHistory = history,
                         )
@@ -2090,7 +2330,7 @@ class PlayerViewModel @Inject constructor(
                 }
             }
 
-            libraryStateHolder.initialize(viewModelScope)
+            libraryStateHolder.initialize()
 
             viewModelScope.launch {
                 combine(
@@ -2684,64 +2924,36 @@ class PlayerViewModel @Inject constructor(
         lastQueueUpdateJob = viewModelScope.launch {
             delay(100)
 
-            val isWindowed = dualPlayerEngine.isUsingWindowedQueue()
-            val mediaItems = if (isWindowed) {
-                // Whole, and in play order when shuffle is on (the engine cut its window from the play order).
-                dualPlayerEngine.getFullQueue()
-            } else {
-                val timeline = currentMediaController.currentTimeline
-                val windowCount = timeline.windowCount
-                // B17-H1: the timeline is in the order the queue was loaded in; the queue screen lists the songs in the
-                // order they will play. The order is read off the timeline the session published, so this costs the session
-                // nothing and runs here, off the toggle.
-                val playOrder = if (currentMediaController.shuffleModeEnabled) PlayOrder.of(timeline, true) else null
-                val list = ArrayList<MediaItem>(windowCount)
+            val windowedQueue = if (dualPlayerEngine.isUsingWindowedQueue()) dualPlayerEngine.getFullQueue() else null
+            val timeline = currentMediaController.currentTimeline
+            val shuffleOn = currentMediaController.shuffleModeEnabled
+            val (mediaItems, signature) = withContext(Dispatchers.Default) {
+                // Capture the controller state on Main, then walk its immutable timeline off Main.
                 val window = Timeline.Window()
-                for (position in 0 until windowCount) {
+                val playOrder = if (windowedQueue == null && shuffleOn) PlayOrder.of(timeline, true) else null
+                val items = windowedQueue ?: List(timeline.windowCount) { position ->
                     val index = playOrder?.get(position) ?: position
-                    list.add(timeline.getWindow(index, window).mediaItem)
-                    if (position % 500 == 0) yield()
+                    timeline.getWindow(index, window).mediaItem
                 }
-                list
-            }
-
-            val count = mediaItems.size
-            if (count == 0) {
-                if (requestId != lastQueueUpdateRequestId) return@launch
-                val emptySignature = QueueTimelineSignature(
-                    count = 0,
-                    orderHash = 0L,
-                    firstMediaId = null,
-                    lastMediaId = null
+                var orderHash = if (items.isEmpty()) 0L else 1125899906842597L
+                for (item in items) {
+                    orderHash = (orderHash * 31) + item.mediaId.hashCode()
+                }
+                items to QueueTimelineSignature(
+                    count = items.size,
+                    orderHash = orderHash,
+                    firstMediaId = items.firstOrNull()?.mediaId,
+                    lastMediaId = items.lastOrNull()?.mediaId,
                 )
-                if (lastQueueSignature != emptySignature) {
-                    lastQueueSignature = emptySignature
-                    _playerUiState.update { it.copy(currentPlaybackQueue = persistentListOf()) }
-                }
-                return@launch
             }
 
-            var orderHash = 1125899906842597L
-            var firstMediaId: String? = null
-            var lastMediaId: String? = null
-
-            for (i in 0 until count) {
-                val mediaItem = mediaItems[i]
-                val mediaId = mediaItem.mediaId
-                if (i == 0) firstMediaId = mediaId
-                if (i == count - 1) lastMediaId = mediaId
-                orderHash = (orderHash * 31) + mediaId.hashCode()
-                if (i % 500 == 0) yield()
-            }
-
-            val signature = QueueTimelineSignature(
-                count = count,
-                orderHash = orderHash,
-                firstMediaId = firstMediaId,
-                lastMediaId = lastMediaId
-            )
             if (requestId != lastQueueUpdateRequestId) return@launch
             if (signature == lastQueueSignature) return@launch
+            if (mediaItems.isEmpty()) {
+                lastQueueSignature = signature
+                _playerUiState.update { it.copy(currentPlaybackQueue = persistentListOf()) }
+                return@launch
+            }
 
             val allSongsById = libraryStateHolder.allSongsById.value
             
@@ -2998,13 +3210,18 @@ class PlayerViewModel @Inject constructor(
         }
         syncPlaybackPositionFromPlayer(mediaItem.mediaId, currentPosition)
 
-        song?.let { currentSongValue ->
-            viewModelScope.launch {
-                val uri = currentSongValue.albumArtUriString?.toUri()
-                val currentUri = playbackStateHolder.stablePlayerState.value.currentSong?.albumArtUriString
-                themeStateHolder.extractAndGenerateColorScheme(uri, currentUri)
-            }
-            loadLyricsForCurrentSong()
+        if (song != null) loadLyricsForCurrentSong()
+    }
+
+    private fun updateNextQueueItem(player: Player) {
+        val nextIndex = player.nextMediaItemIndex
+        _nextQueueItem.value = if (
+            nextIndex in 0 until player.mediaItemCount && nextIndex != player.currentMediaItemIndex &&
+            (!dualPlayerEngine.queueLoadHold.isLoading || player.hasQueueNeighbour(1))
+        ) {
+            player.getMediaItemAt(nextIndex)
+        } else {
+            null
         }
     }
 
@@ -3043,11 +3260,6 @@ class PlayerViewModel @Inject constructor(
                     )
                 }
                 syncPlaybackPositionFromPlayer(mediaItem.mediaId, initialPosition)
-                viewModelScope.launch {
-                    val uri = song.albumArtUriString?.toUri()
-                    val currentUri = playbackStateHolder.stablePlayerState.value.currentSong?.albumArtUriString
-                    themeStateHolder.extractAndGenerateColorScheme(uri, currentUri)
-                }
                 loadLyricsForCurrentSong()
                 if (playerCtrl.isPlaying) {
                     _isSheetVisible.value = true
@@ -3070,6 +3282,19 @@ class PlayerViewModel @Inject constructor(
 
         mediaControllerPlaybackListener?.let(playerCtrl::removeListener)
         mediaControllerPlaybackListener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_TIMELINE_CHANGED,
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                        Player.EVENT_REPEAT_MODE_CHANGED,
+                    )
+                ) {
+                    updateNextQueueItem(player)
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 viewModelScope.launch {
                     _toastEvents.emit(context.getString(R.string.player_error_skipping))
@@ -3175,14 +3400,7 @@ class PlayerViewModel @Inject constructor(
                             playerCtrl.currentPosition.coerceAtLeast(0L)
                         )
 
-                        song?.let { currentSongValue ->
-                            launch {
-                                val uri = currentSongValue.albumArtUriString?.toUri()
-                                val currentUri = playbackStateHolder.stablePlayerState.value.currentSong?.albumArtUriString
-                                themeStateHolder.extractAndGenerateColorScheme(uri, currentUri)
-                            }
-                            loadLyricsForCurrentSong()
-                        }
+                        if (song != null) loadLyricsForCurrentSong()
                     } ?: run {
                         lyricsStateHolder.cancelLoading()
                         playbackStateHolder.updateStablePlayerState {
@@ -3293,6 +3511,7 @@ class PlayerViewModel @Inject constructor(
             }
         }
         playerCtrl.addListener(checkNotNull(mediaControllerPlaybackListener))
+        updateNextQueueItem(playerCtrl)
     }
 
 
@@ -3375,9 +3594,12 @@ class PlayerViewModel @Inject constructor(
         source: ListenSource? = null,
         timeline: ShuffleAllTimeline? = null,
     ) {
+        val handoffKey = pendingDirectHandoffKey
+        pendingDirectHandoffKey = null
         cancelPendingFullQueuePlayback()
         val requestToken = beginDirectPlaybackRequest()
-        directPlaybackJob = viewModelScope.launch {
+        inFlightDirectKey = handoffKey
+        val job = viewModelScope.launch {
             // B31 P2.2: the draw is kept as the list indices it is (no second list of the whole library, no ids to match) and handed to
             // the player's play order as they are: the same draw, nothing built from it until it is needed.
             val deal = queueStateHolder.dealShuffledQueue(songsToPlay, startAtZero)
@@ -3401,10 +3623,16 @@ class PlayerViewModel @Inject constructor(
                 source = source,
                 timeline = timeline,
             )
+        }
+        directPlaybackJob = job
+        job.invokeOnCompletion {
             if (requestToken == directPlaybackToken) {
                 directPlaybackJob = null
+                inFlightDirectKey = null
+                updatePreparingFullQueuePlayback()
             }
         }
+        updatePreparingFullQueuePlayback()
     }
 
     /**
@@ -3439,8 +3667,7 @@ class PlayerViewModel @Inject constructor(
             }
 
             transitionSchedulerJob?.cancel()
-            // A tail still being attached for the queue this one replaces must not outlive it.
-            pendingQueueSegmentsJob?.cancel()
+            cancelPendingQueueSegments()
 
             // FIX-1 (B11-fix): the song that was opened starts ALONE. The rest of its folder is built
             // from the index afterwards and attached behind it, so the start never waits for the size
@@ -3658,22 +3885,6 @@ class PlayerViewModel @Inject constructor(
         } else {
             setPreparingSong(null)
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            val albumArtUri = song.albumArtUriString
-            if (albumArtUri.isNullOrBlank()) {
-                themeStateHolder.extractAndGenerateColorScheme(
-                    albumArtUriAsUri = null,
-                    currentSongUriString = null,
-                    isPreload = false
-                )
-            } else {
-                themeStateHolder.extractAndGenerateColorScheme(
-                    albumArtUriAsUri = albumArtUri.toUri(),
-                    currentSongUriString = albumArtUri,
-                    isPreload = false
-                )
-            }
-        }
     }
 
     private fun isLocalPlaybackSong(song: Song): Boolean {
@@ -3824,34 +4035,14 @@ class PlayerViewModel @Inject constructor(
         }
 
         beginPreparingSong(effectiveStartSong)
-        // B18-R2: from here until the first songs of this queue are in the player, a next or previous is held instead of being
-        // applied to the queue that is about to be replaced; once they are, only a skip with nowhere to go is held, until the
-        // whole queue is attached. Every exit below ends it.
         val loadHold = dualPlayerEngine.queueLoadHold
-        val loadToken = loadHold.begin()
+        // Preserve an older queue's hold until there is a replacement ready to put in the player.
+        val earlyLoadToken = if (stagedQueue == null && mediaController != null) loadHold.begin() else null
         val startIndex = songsToPlay.indexOfFirst { it.id == effectiveStartSong.id }.coerceAtLeast(0)
         val geometry = QueueLoadPlan.of(size = songsToPlay.size, startIndex = startIndex)
-        _playerUiState.update {
-            it.copy(
-                currentPlaybackQueue = songsToPlay.toPlaybackQueue(),
-                currentQueueSourceName = origins?.getOrNull(startIndex)?.name ?: origin?.name ?: queueName
-            )
-        }
-        playbackStateHolder.updateStablePlayerState {
-            it.copy(
-                currentSong = effectiveStartSong,
-                queueConfirmedEmpty = false,
-                // The row inside the block the player starts with; the whole queue's row is set once the rest is attached.
-                currentMediaItemIndex = geometry.startLocalIndex,
-                isPlaying = true,
-                playWhenReady = true,
-                totalDuration = effectiveStartSong.duration.coerceAtLeast(0L)
-            )
-        }
-        _isSheetVisible.value = true
 
         // The first load is the start song and its neighbours (5 behind, 20 ahead), so next and previous have somewhere to go the
-        // moment it plays. They are cheap to build; the thousands behind them are built afterwards, off the main thread.
+        // moment it plays. Build them off-main before publishing heavy queue state to Compose so Choreographer frames do not stall play().
         val startMediaItem: MediaItem
         val firstItems: List<MediaItem>
         val plan: QueueLoadPlan
@@ -3866,8 +4057,6 @@ class PlayerViewModel @Inject constructor(
                     }
                 }
             }
-            // B19-S1: the sequence the list will play in, as list indices (null when the two lists are not the same songs, or no
-            // sequence): the first block is anchored to it and what is played in the block leads it once the rest is attached.
             timeline?.mark("block")
             plan = when {
                 playOrder != null -> geometry.withOrder(playOrder)
@@ -3880,14 +4069,37 @@ class PlayerViewModel @Inject constructor(
             }
             timeline?.mark("order")
         } catch (failure: Throwable) {
-            loadHold.end(loadToken)
+            earlyLoadToken?.let(loadHold::end)
             throw failure
         }
 
         val playSongsAction = {
+            // Keep extending the active queue until a replacement is ready. A tap that can seek
+            // within that queue never reaches this point and leaves its pending segments intact.
+            if (autoPlay) cancelPendingQueueSegments()
+            val loadToken = earlyLoadToken?.takeIf(loadHold::isCurrent) ?: loadHold.begin()
             dualPlayerEngine.cancelNext()
             val enginePlayer = dualPlayerEngine.masterPlayer
             timeline?.let { watchFirstTimeline(enginePlayer, it) }
+
+            _playerUiState.update {
+                it.copy(
+                    currentPlaybackQueue = songsToPlay.toPlaybackQueue(),
+                    currentQueueSourceName = origins?.getOrNull(startIndex)?.name ?: origin?.name ?: queueName
+                )
+            }
+            playbackStateHolder.updateStablePlayerState {
+                it.copy(
+                    currentSong = effectiveStartSong,
+                    queueConfirmedEmpty = false,
+                    // The row inside the block the player starts with; the whole queue's row is set once the rest is attached.
+                    currentMediaItemIndex = geometry.startLocalIndex,
+                    isPlaying = true,
+                    playWhenReady = true,
+                    totalDuration = effectiveStartSong.duration.coerceAtLeast(0L)
+                )
+            }
+            _isSheetVisible.value = true
 
             val visits = putFirstSongsInPlayer(
                 enginePlayer, plan, startMediaItem, firstItems, loadHold, loadToken,
@@ -3903,7 +4115,9 @@ class PlayerViewModel @Inject constructor(
 
             timeline?.mark("load")
             if (plan.hasRest) {
-                pendingQueueSegmentsJob?.cancel()
+                val stage = StagedQueue(songsToPlay, plan)
+                stagedQueue = stage
+                val shuffleRevision = dualPlayerEngine.shuffleModeRevision
                 pendingQueueSegmentsJob = viewModelScope.launch {
                     val builtAt = android.os.SystemClock.elapsedRealtime()
                     loadRestOfQueue(
@@ -3935,8 +4149,13 @@ class PlayerViewModel @Inject constructor(
                             playbackStateHolder.updateStablePlayerState {
                                 it.copy(currentMediaItemIndex = playbackStateHolder.queuePositionOf(player))
                             }
-                            plan.orderAfterAttach(played)?.let { applyPlayOrder(songsToPlay.size, it, played.size) }
+                            if (shuffleRevision == dualPlayerEngine.shuffleModeRevision) {
+                                plan.orderAfterAttach(played)?.let { applyPlayOrder(songsToPlay.size, it, played.size) }
+                            } else if (dualPlayerEngine.isShuffleEnabled) {
+                                dualPlayerEngine.refreshShuffleOrder()
+                            }
                         },
+                        onFinished = { if (stagedQueue === stage) stagedQueue = null },
                     )
                 }
             } else {
@@ -4979,7 +5198,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun sortSongs(sortOption: SortOption, persist: Boolean = true) {
+        val previous = libraryStateHolder.currentSongSortOption.value
         libraryStateHolder.sortSongs(sortOption, persist)
+        if (persist && sortOption != previous && sortOption in SortOption.SONGS) {
+            sortActiveLibraryQueue(LibrarySource) { songIdsInLibraryOrder(sortOption, StorageFilter.ALL) }
+        }
     }
 
     fun sortAlbums(sortOption: SortOption, persist: Boolean = true) {
@@ -4991,7 +5214,54 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun sortFavoriteSongs(sortOption: SortOption, persist: Boolean = true) {
+        val previous = libraryStateHolder.currentFavoriteSortOption.value
         libraryStateHolder.sortFavoriteSongs(sortOption, persist)
+        if (persist && sortOption != previous && sortOption in SortOption.LIKED) {
+            sortActiveLibraryQueue(LikedSource) { songIdsInLikedOrder(sortOption, StorageFilter.ALL) }
+        }
+    }
+
+    private var activeQueueSortJob: Job? = null
+
+    private fun sortActiveLibraryQueue(source: ListenSource, loadSortedIds: suspend () -> List<Long>) {
+        val player = dualPlayerEngine.masterPlayer
+        if (PlaybackOrigin.from(player.currentMediaItem)?.source() != source) return
+        activeQueueSortJob?.cancel()
+        activeQueueSortJob = viewModelScope.launch {
+            try {
+                val sortedIds = loadSortedIds()
+                while (true) {
+                    pendingQueueSegmentsJob?.join()
+                    if (dualPlayerEngine.isTransitionRunning()) {
+                        delay(50)
+                        continue
+                    }
+                    val master = dualPlayerEngine.masterPlayer
+                    if (PlaybackOrigin.from(master.currentMediaItem)?.source() != source) return@launch
+                    val revision = dualPlayerEngine.queueRevision
+                    val shuffleRevision = dualPlayerEngine.shuffleModeRevision
+                    val playingIndex = master.currentMediaItemIndex
+                    val captured = dualPlayerEngine.captureQueue()
+                    val sorted = withContext(Dispatchers.Default) {
+                        sortLoadedQueue(captured.items, captured.currentIndex, captured.playOrder, sortedIds)
+                    }
+                    if (dualPlayerEngine.isTransitionRunning() || master !== dualPlayerEngine.masterPlayer ||
+                        revision !== dualPlayerEngine.queueRevision || shuffleRevision != dualPlayerEngine.shuffleModeRevision ||
+                        playingIndex != master.currentMediaItemIndex
+                    ) continue
+                    if (sorted != null && dualPlayerEngine.replaceQueueOrder(sorted.items, sorted.currentIndex, sorted.playOrder)) {
+                        playbackStateHolder.updateStablePlayerState {
+                            it.copy(currentMediaItemIndex = playbackStateHolder.queuePositionOf(master))
+                        }
+                    }
+                    return@launch
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.tag("QueueLoad").w(error, "Could not apply the Library sort to the playing queue")
+            }
+        }
     }
 
     fun sortFolders(sortOption: SortOption, persist: Boolean = true) {
@@ -5128,7 +5398,6 @@ class PlayerViewModel @Inject constructor(
         // SearchStateHolder is an application-scoped singleton whose subscription must outlive
         // this ViewModel: its onCleared() is deliberately a no-op for that reason, and it is
         // still called here so the contract stays visible at the call site.
-        libraryStateHolder.onCleared()
         sleepTimerStateHolder.onCleared()
         // ConnectivityStateHolder is an application-scoped singleton shared with the DAP
         // control-center ViewModel. Clearing it here unregisters radio observers while another

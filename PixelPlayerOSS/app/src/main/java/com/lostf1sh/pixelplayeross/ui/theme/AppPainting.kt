@@ -56,7 +56,7 @@ class AppPainting(val painted: GlassPainted, val scene: CoverGlassScene)
  * the app once, where it stops.
  *
  * @param albumArtColorScheme the scheme of the cover of the song that is playing (the theme holder's).
- * @param themedCoverUri the cover of the song that is playing, as the theme holder publishes it: null for a song with no cover.
+ * @param themedCoverUri the currently playing cover, available as soon as the track is known.
  */
 @OptIn(FlowPreview::class)
 @Composable

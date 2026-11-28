@@ -124,106 +124,108 @@ internal fun BoxScope.UnifiedPlayerMiniAndFullLayers(
         if (shouldRenderFullPlayer) {
             // Now Playing is graphite. The artwork carries the colour; the surface does not.
             // Album-derived tint stays available as the low-chroma wash behind the cover only.
-            CompositionLocalProvider(
-                LocalMaterialTheme provides dapPlayerScheme
+            val fullPlayerScale by remember(bottomSheetOpenFraction) {
+                derivedStateOf { lerp(1f, 0.972f, bottomSheetOpenFraction) }
+            }
+
+            val fullPlayerZIndex by remember {
+                derivedStateOf {
+                    if (playerContentExpansionFraction.value >= 0.5f) 1f else 0f
+                }
+            }
+            val fullPlayerOffset by remember {
+                derivedStateOf {
+                    if (playerContentExpansionFraction.value <= 0.01f) IntOffset(0, 10000)
+                    else IntOffset.Zero
+                }
+            }
+            val fullPlayerRuntimePolicy = rememberFullPlayerRuntimePolicy(
+                currentSheetState = currentSheetContentState,
+                expansionFraction = playerContentExpansionFraction,
+                bottomSheetOpenFraction = bottomSheetOpenFraction
+            )
+
+            val liveQueue by playerViewModel.queueFlow
+                .collectAsStateWithLifecycle()
+
+            // B23-P3: parked = collapsed and offscreen (the same test as `fullPlayerOffset`). While it is, what the full
+            // player is given does not change, so a tap on a row in the Library or a skip does not make it animate its
+            // carousel to the new index, rebuild its page keys or lay itself out: B22 measured two frames of 160-630 ms
+            // for every tap, and media-next (one index away) cost none. The live values flow in the moment it is not
+            // parked, in one recomposition, and the carousel snaps to the current index without animating.
+            val parked by remember(currentSheetContentState) {
+                derivedStateOf {
+                    currentSheetContentState != PlayerSheetState.EXPANDED &&
+                        playerContentExpansionFraction.value <= 0.01f
+                }
+            }
+            val heldSong = rememberHeldWhile(parked, currentSongNonNull)
+            val heldInfrequentState = rememberHeldWhile(parked, infrequentPlayerState)
+            val heldIsFavorite = rememberHeldWhile(parked, isFavorite)
+            val heldQueueSourceName = rememberHeldWhile(parked, currentQueueSourceName)
+            val currentPlaybackQueue = rememberHeldWhile(parked, liveQueue)
+            // The accent follows the cover while the player can be seen and is held while it is parked, like everything else it is given.
+            val appAccent = LocalDapAccent.current
+            val playerAccent = rememberHeldWhile(parked, albumAccent) ?: appAccent
+            val playerPalette = LocalDapPalette.current
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .requiredHeight(containerHeight)
+                    .graphicsLayer {
+                        alpha = fullPlayerVisualState.contentAlpha
+                        translationY = fullPlayerVisualState.translationY
+                        scaleX = fullPlayerScale
+                        scaleY = fullPlayerScale
+                    }
+                    .zIndex(fullPlayerZIndex)
+                    .offset { fullPlayerOffset }
             ) {
-                val fullPlayerScale by remember(bottomSheetOpenFraction) {
-                    derivedStateOf { lerp(1f, 0.972f, bottomSheetOpenFraction) }
-                }
-
-                val fullPlayerZIndex by remember {
-                    derivedStateOf {
-                        if (playerContentExpansionFraction.value >= 0.5f) 1f else 0f
+                ParkedWhileCollapsed(parked = parked, modifier = Modifier.fillMaxSize()) {
+                    val latestInfrequentPlayerState = rememberUpdatedState(heldInfrequentState)
+                    val latestIsFavorite = rememberUpdatedState(heldIsFavorite)
+                    val expansionFractionProvider = remember(playerContentExpansionFraction) {
+                        { playerContentExpansionFraction.value }
                     }
-                }
-                val fullPlayerOffset by remember {
-                    derivedStateOf {
-                        if (playerContentExpansionFraction.value <= 0.01f) IntOffset(0, 10000)
-                        else IntOffset.Zero
+                    val isPlayingProvider = remember {
+                        { latestInfrequentPlayerState.value.isPlaying }
                     }
-                }
-                val fullPlayerRuntimePolicy = rememberFullPlayerRuntimePolicy(
-                    currentSheetState = currentSheetContentState,
-                    expansionFraction = playerContentExpansionFraction,
-                    bottomSheetOpenFraction = bottomSheetOpenFraction
-                )
-
-                val liveQueue by playerViewModel.queueFlow
-                    .collectAsStateWithLifecycle()
-
-                // B23-P3: parked = collapsed and offscreen (the same test as `fullPlayerOffset`). While it is, what the full
-                // player is given does not change, so a tap on a row in the Library or a skip does not make it animate its
-                // carousel to the new index, rebuild its page keys or lay itself out: B22 measured two frames of 160-630 ms
-                // for every tap, and media-next (one index away) cost none. The live values flow in the moment it is not
-                // parked, in one recomposition, and the carousel snaps to the current index without animating.
-                val parked by remember(currentSheetContentState) {
-                    derivedStateOf {
-                        currentSheetContentState != PlayerSheetState.EXPANDED &&
-                            playerContentExpansionFraction.value <= 0.01f
+                    val playWhenReadyProvider = remember {
+                        { latestInfrequentPlayerState.value.playWhenReady }
                     }
-                }
-                val heldSong = rememberHeldWhile(parked, currentSongNonNull)
-                val heldInfrequentState = rememberHeldWhile(parked, infrequentPlayerState)
-                val heldIsFavorite = rememberHeldWhile(parked, isFavorite)
-                val heldQueueSourceName = rememberHeldWhile(parked, currentQueueSourceName)
-                val currentPlaybackQueue = rememberHeldWhile(parked, liveQueue)
-                // The accent follows the cover while the player can be seen and is held while it is parked, like everything else it is given.
-                val appAccent = LocalDapAccent.current
-                val playerAccent = rememberHeldWhile(parked, albumAccent) ?: appAccent
+                    val totalDurationProvider = remember {
+                        { latestInfrequentPlayerState.value.totalDuration }
+                    }
+                    val lyricsProvider = remember {
+                        { latestInfrequentPlayerState.value.lyrics }
+                    }
+                    val lyricsResolveCompletedProvider = remember {
+                        { latestInfrequentPlayerState.value.lyricsResolveCompleted }
+                    }
+                    val externalLyricsEnabled by playerViewModel.externalLyricsEnabled
+                        .collectAsStateWithLifecycle()
+                    val isFavoriteProvider = remember {
+                        { latestIsFavorite.value }
+                    }
+                    val onPlayPause = remember(playerViewModel) { playerViewModel::playPause }
+                    val onSeek = remember(playerViewModel) { playerViewModel::seekTo }
+                    val onNext = remember(playerViewModel) { playerViewModel::nextSong }
+                    val onPrevious = remember(playerViewModel) { playerViewModel::previousSong }
+                    val onCollapse = remember(playerViewModel) {
+                        { playerViewModel.collapsePlayerSheet() }
+                    }
+                    val onShuffleToggle = remember(playerViewModel) {
+                        { playerViewModel.toggleShuffle() }
+                    }
+                    val onRepeatToggle = remember(playerViewModel) { playerViewModel::cycleRepeatMode }
+                    val onFavoriteToggle = remember(playerViewModel) { playerViewModel::toggleFavorite }
+                    val playerScheme = remember(playerAccent, playerPalette) {
+                        dapColorScheme(playerAccent, playerPalette)
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .requiredHeight(containerHeight)
-                        .graphicsLayer {
-                            alpha = fullPlayerVisualState.contentAlpha
-                            translationY = fullPlayerVisualState.translationY
-                            scaleX = fullPlayerScale
-                            scaleY = fullPlayerScale
-                        }
-                        .zIndex(fullPlayerZIndex)
-                        .offset { fullPlayerOffset }
-                ) {
-                    ParkedWhileCollapsed(parked = parked, modifier = Modifier.fillMaxSize()) {
-                        val latestInfrequentPlayerState = rememberUpdatedState(heldInfrequentState)
-                        val latestIsFavorite = rememberUpdatedState(heldIsFavorite)
-                        val expansionFractionProvider = remember(playerContentExpansionFraction) {
-                            { playerContentExpansionFraction.value }
-                        }
-                        val isPlayingProvider = remember {
-                            { latestInfrequentPlayerState.value.isPlaying }
-                        }
-                        val playWhenReadyProvider = remember {
-                            { latestInfrequentPlayerState.value.playWhenReady }
-                        }
-                        val totalDurationProvider = remember {
-                            { latestInfrequentPlayerState.value.totalDuration }
-                        }
-                        val lyricsProvider = remember {
-                            { latestInfrequentPlayerState.value.lyrics }
-                        }
-                        val lyricsResolveCompletedProvider = remember {
-                            { latestInfrequentPlayerState.value.lyricsResolveCompleted }
-                        }
-                        val externalLyricsEnabled by playerViewModel.externalLyricsEnabled
-                            .collectAsStateWithLifecycle()
-                        val isFavoriteProvider = remember {
-                            { latestIsFavorite.value }
-                        }
-                        val onPlayPause = remember(playerViewModel) { playerViewModel::playPause }
-                        val onSeek = remember(playerViewModel) { playerViewModel::seekTo }
-                        val onNext = remember(playerViewModel) { playerViewModel::nextSong }
-                        val onPrevious = remember(playerViewModel) { playerViewModel::previousSong }
-                        val onCollapse = remember(playerViewModel) {
-                            { playerViewModel.collapsePlayerSheet() }
-                        }
-                        val onShuffleToggle = remember(playerViewModel) {
-                            { playerViewModel.toggleShuffle() }
-                        }
-                        val onRepeatToggle = remember(playerViewModel) { playerViewModel::cycleRepeatMode }
-                        val onFavoriteToggle = remember(playerViewModel) { playerViewModel::toggleFavorite }
-
-                        CompositionLocalProvider(LocalDapAccent provides playerAccent) {
+                    CompositionLocalProvider(LocalMaterialTheme provides playerScheme) {
+                    CompositionLocalProvider(LocalDapAccent provides playerAccent) {
                         FullPlayerContent(
                             currentSong = heldSong,
                             currentPlaybackQueue = currentPlaybackQueue,
@@ -261,22 +263,10 @@ internal fun BoxScope.UnifiedPlayerMiniAndFullLayers(
                             onRepeatToggle = onRepeatToggle,
                             onFavoriteToggle = onFavoriteToggle
                         )
-                        }
+                    }
                     }
                 }
             }
         }
     }
 }
-
-
-/** The player's surface scheme. Graphite, always; the accent is the one curated accent. */
-// A composable getter, not a stored value. As a static `val` this captured one accent at class
-// initialisation and could never follow a palette or accent change.
-private val dapPlayerScheme: ColorScheme
-    @Composable get() = dapColorScheme(
-        // B40-F1: already the colour this theme draws it in (a named accent resolved by the theme, or the cover's after its floor):
-        // presenting it again darkened it twice on white.
-        LocalDapAccent.current,
-        LocalDapPalette.current,
-    )

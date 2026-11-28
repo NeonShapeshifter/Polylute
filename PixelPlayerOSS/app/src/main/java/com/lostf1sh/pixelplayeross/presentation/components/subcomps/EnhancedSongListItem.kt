@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -349,9 +350,10 @@ fun EnhancedSongListItem(
                     CompositionLocalProvider(LocalContentColor provides contentColorFor(containerColor)) {
                         AutoScrollingText(
                             text = songTitleLabel(song),
-                            style = DapType.MediaRow.copy(fontWeight = FontWeight.SemiBold),
+                            style = TitleTextStyle,
                             // the marquee's fade is a mask: only its alpha matters, and a translucent fill (the glass's wash) must not fade the title
                             gradientEdgeColor = containerColor.copy(alpha = 1f),
+                            modifier = Modifier.graphicsLayer(),
                         )
                     }
                 } else {
@@ -471,13 +473,6 @@ private fun SongRowSkeleton(
                 ShimmerBox(
                     modifier = Modifier
                         .fillMaxWidth(0.5f)
-                        .height(16.dp)
-                        .clip(SkeletonLineShape)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                ShimmerBox(
-                    modifier = Modifier
-                        .fillMaxWidth(0.3f)
                         .height(16.dp)
                         .clip(SkeletonLineShape)
                 )

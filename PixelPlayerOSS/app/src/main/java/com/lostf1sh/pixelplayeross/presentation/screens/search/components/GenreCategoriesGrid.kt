@@ -40,6 +40,7 @@ fun GenreCategoriesGrid(
     playerViewModel: PlayerViewModel,
     modifier: Modifier = Modifier,
     bottomContentPadding: androidx.compose.ui.unit.Dp? = null,
+    query: String = "",
 ) {
     val isGrid by playerViewModel.isGenreGridView.collectAsStateWithLifecycle()
     val compact by playerViewModel.navBarCompactMode.collectAsStateWithLifecycle()
@@ -47,15 +48,32 @@ fun GenreCategoriesGrid(
     val padding = PaddingValues(top = 8.dp, bottom = bottomContentPadding ?: (28.dp + resolveNavBarOccupiedHeight(getNavigationBarHeight(), compact) + MiniPlayerHeight))
     val content = modifier.fillMaxSize().padding(horizontal = DapSpacing.Gutter)
     val (other, main) = remember(genres) { genres.partition { GenreGrouping.isOther(it) } }
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    var preSearchIndex by remember { mutableIntStateOf(0) }
+    var preSearchOffset by remember { mutableIntStateOf(0) }
+    var wasFiltering by remember { mutableStateOf(query.isNotBlank()) }
+    LaunchedEffect(query.isNotBlank()) {
+        val nowFiltering = query.isNotBlank()
+        if (!wasFiltering && nowFiltering) {
+            preSearchIndex = if (isGrid) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
+            preSearchOffset = if (isGrid) gridState.firstVisibleItemScrollOffset else listState.firstVisibleItemScrollOffset
+        } else if (wasFiltering && !nowFiltering) {
+            if (isGrid) gridState.scrollToItem(preSearchIndex, preSearchOffset)
+            else listState.scrollToItem(preSearchIndex, preSearchOffset)
+        }
+        wasFiltering = nowFiltering
+    }
     val header: @Composable () -> Unit = {
         GenreListHeader(playerViewModel::toggleGenreViewMode, playerViewModel::shuffleRandomGenre)
     }
-    if (genres.isEmpty()) {
+    if (genres.isEmpty() && query.isNotBlank()) {
+        com.lostf1sh.pixelplayeross.presentation.components.LibrarySearchNoResults(query, modifier)
+    } else if (genres.isEmpty()) {
         Box(content, contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.no_genres_available), style = DapType.Body, color = Dap.tertiaryText)
         }
     } else if (isGrid) {
-        val gridState = rememberLazyGridState()
         val flinging = rememberFlingState(gridState, gridState.interactionSource)
         CompositionLocalProvider(LocalArtworkLoadDeferred provides flinging) {
             LazyVerticalGrid(GridCells.Fixed(2), content, state = gridState, contentPadding = padding,
@@ -70,7 +88,6 @@ fun GenreCategoriesGrid(
             }
         }
     } else {
-        val listState = rememberLazyListState()
         val flinging = rememberFlingState(listState, listState.interactionSource)
         CompositionLocalProvider(LocalArtworkLoadDeferred provides flinging) {
             LazyColumn(content, state = listState, contentPadding = padding) {

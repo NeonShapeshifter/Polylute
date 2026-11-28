@@ -319,7 +319,8 @@ object AppModule {
         favoritesDao: FavoritesDao,
         artistImageRepository: ArtistImageRepository,
         folderTreeBuilder: FolderTreeBuilder,
-        libraryChangeSignal: com.lostf1sh.pixelplayeross.data.stats.LibraryChangeSignal
+        libraryChangeSignal: com.lostf1sh.pixelplayeross.data.stats.LibraryChangeSignal,
+        database: PixelPlayerDatabase,
     ): MusicRepository {
         return MusicRepositoryImpl(
             context = context,
@@ -332,7 +333,8 @@ object AppModule {
             favoritesDao = favoritesDao,
             artistImageRepository = artistImageRepository,
             folderTreeBuilder = folderTreeBuilder,
-            libraryChangeSignal = libraryChangeSignal
+            libraryChangeSignal = libraryChangeSignal,
+            database = database,
         )
 
     }

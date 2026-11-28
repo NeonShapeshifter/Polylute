@@ -10,6 +10,7 @@ import com.lostf1sh.pixelplayeross.presentation.navigation.navigateSafely
 import com.lostf1sh.pixelplayeross.presentation.navigation.navigateSafelyReplacing
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -93,6 +94,7 @@ import com.lostf1sh.pixelplayeross.presentation.components.SmartImage
 import com.lostf1sh.pixelplayeross.presentation.components.SmartImageListTargetSize
 import com.lostf1sh.pixelplayeross.presentation.components.SongInfoBottomSheet
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerViewModel
+import com.lostf1sh.pixelplayeross.presentation.viewmodel.SearchResponse
 import com.lostf1sh.pixelplayeross.ui.theme.LocalPixelPlayerDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.WindowInsets
@@ -142,7 +144,7 @@ import com.lostf1sh.pixelplayeross.presentation.components.albumArtistLabel
 
 private data class SearchUiSlice(
     val selectedSearchFilter: SearchFilterType = SearchFilterType.ALL,
-    val searchResults: ImmutableList<SearchResultItem> = persistentListOf()
+    val response: SearchResponse? = null,
 )
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -167,7 +169,7 @@ fun SearchScreen(
             .map { uiState ->
                 SearchUiSlice(
                     selectedSearchFilter = uiState.selectedSearchFilter,
-                    searchResults = uiState.searchResults
+                    response = uiState.searchResponse
                 )
             }
             .distinctUntilChanged()
@@ -205,7 +207,10 @@ fun SearchScreen(
     LaunchedEffect(searchQuery, currentFilter) {
         playerViewModel.performSearch(searchQuery)
     }
-    val searchResults = searchUiState.searchResults
+    val normalizedQuery = searchQuery.trim()
+    val searchResults = searchUiState.response
+        ?.takeIf { it.query == normalizedQuery && it.filter == currentFilter }
+        ?.results
     val handleSongMoreOptionsClick: (Song) -> Unit = { song ->
         playerViewModel.selectSongForInfo(song)
         showSongInfoBottomSheet = true
@@ -414,7 +419,14 @@ fun SearchScreen(
                                 )
                             }
                         }
-                        Crossfade(
+                        if (searchResults == null) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(DapSpacing.Lg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            }
+                        } else Crossfade(
                             targetState = searchResults.isEmpty(),
                             animationSpec = tween(durationMillis = 190),
                             label = "search_results_fade",

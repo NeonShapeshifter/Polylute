@@ -25,12 +25,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.text.get
 import kotlin.text.set
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -598,13 +601,15 @@ constructor(
     private val playbackSnapshotStore = PlaybackSnapshotStore(json)
 
     val playbackQueueSnapshotFlow: Flow<PlaybackQueueSnapshot?> =
-            dataStore.data.map { preferences -> playbackSnapshotStore.read(preferences) }
+            dataStore.data
+                .map { preferences -> playbackSnapshotStore.read(preferences) }
+                .flowOn(Dispatchers.IO)
 
-    suspend fun getPlaybackQueueSnapshotOnce(): PlaybackQueueSnapshot? {
-        return PlaybackSnapshotStore.merge(playbackQueueSnapshotFlow.first(), positionStore.read())
+    suspend fun getPlaybackQueueSnapshotOnce(): PlaybackQueueSnapshot? = withContext(Dispatchers.IO) {
+        PlaybackSnapshotStore.merge(playbackQueueSnapshotFlow.first(), positionStore.read())
     }
 
-    suspend fun setPlaybackQueueSnapshot(snapshot: PlaybackQueueSnapshot?) {
+    suspend fun setPlaybackQueueSnapshot(snapshot: PlaybackQueueSnapshot?) = withContext(Dispatchers.IO) {
         dataStore.edit { preferences -> playbackSnapshotStore.write(preferences, snapshot) }
         if (snapshot == null) positionStore.clear()
     }

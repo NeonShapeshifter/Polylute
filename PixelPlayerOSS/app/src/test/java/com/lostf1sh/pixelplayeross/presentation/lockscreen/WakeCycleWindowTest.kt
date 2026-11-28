@@ -356,7 +356,12 @@ class WakeCycleWindowTest {
         val host = hostSource()
         assertThat(host).contains("superviseWaitingCycle(")
         assertThat(host).doesNotContain("elapsedRealtime() + WakeCycleMachine.WAKE_CYCLE_TIMEOUT_MS")
-        assertThat(host).doesNotContain("delay(")
+        assertThat(Regex("""\bdelay\(""").findAll(host).count()).isEqualTo(1)
+        assertThat(host).containsMatch(
+            """(?s)LaunchedEffect\(cycleState, wakeStartedAtMs\)\s*\{\s*""" +
+                """if \(cycleState == WakeCycleState\.WAITING_FOR_KEYGUARD\)\s*\{\s*""" +
+                """delay\(WakeCycleCover\.handoffRemainingMs\(wakeStartedAtMs, nowMs\(\)\)\)""",
+        )
     }
 
     @Test

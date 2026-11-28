@@ -1,5 +1,6 @@
 package com.lostf1sh.pixelplayeross.presentation.components.player
 
+import com.lostf1sh.pixelplayeross.presentation.components.queuePreviewFixture
 import android.graphics.Bitmap
 import androidx.activity.OnBackPressedDispatcher
 import androidx.compose.foundation.layout.Box
@@ -226,6 +227,7 @@ open class B42Fix1PagesGlassTest {
                         ),
                     ) { FullPlayerScreen(uiState(), NoActions(), slots) }
                     if (playerShown) QueueSurface(
+                        nextQueueItem = queuePreviewFixture(songs, 0),
                         composed = true, visible = state.showQueueSheet, playerViewModel = playerViewModel, albumColorScheme = androidx.compose.material3.darkColorScheme(),
                         queueScrimAlpha = 0f, queueSheetOffset = state.queueSheetOffset, queueHiddenOffsetPx = state.queueHiddenOffsetPx,
                         queueSheetHeightPx = state.queueSheetHeightPx, onQueueSheetHeightPxChange = state.onQueueSheetHeightPxChange,

@@ -27,6 +27,7 @@ import androidx.media3.common.Player
  */
 class QueueLoadSkipHold(private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }) {
     private var loading = false
+    private var activeLoad = false
 
     /** The new queue is not in the player yet: every skip is held, because the player's current queue is about to go. */
     private var queueNotInPlayer = false
@@ -64,6 +65,7 @@ class QueueLoadSkipHold(private val clockMs: () -> Long = { System.nanoTime() / 
      */
     fun begin(): Long {
         generation++
+        activeLoad = true
         loading = true
         queueNotInPlayer = true
         songsBefore = false
@@ -74,7 +76,7 @@ class QueueLoadSkipHold(private val clockMs: () -> Long = { System.nanoTime() / 
     }
 
     /** This load is still the one the hold is for. */
-    fun isCurrent(token: Long): Boolean = loading && token == generation
+    fun isCurrent(token: Long): Boolean = activeLoad && token == generation
 
     /**
      * The first songs of the new queue are in the player: from here only a skip that has nowhere to go is held. [songsBefore] and
@@ -99,7 +101,7 @@ class QueueLoadSkipHold(private val clockMs: () -> Long = { System.nanoTime() / 
         if (!loading) return false
         if (clockMs() - beganAtMs > MAX_LOAD_MS) {
             // A load that never reported back must not swallow skips for good.
-            end()
+            stopHolding()
             return false
         }
         val waits = queueNotInPlayer || waiting.isNotEmpty() || (!hasNeighbour && mustWaitForSongs(direction, repeatAll))
@@ -167,10 +169,12 @@ class QueueLoadSkipHold(private val clockMs: () -> Long = { System.nanoTime() / 
 
     /** The load [token] is over (whole queue attached, or abandoned): nothing more can be held. A load that was replaced is not. */
     fun end(token: Long) {
-        if (token == generation) end()
+        if (token != generation) return
+        activeLoad = false
+        stopHolding()
     }
 
-    private fun end() {
+    private fun stopHolding() {
         loading = false
         queueNotInPlayer = false
         songsBefore = false

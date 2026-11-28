@@ -253,4 +253,43 @@ class WakeCycleTest {
         // It reads the keyguard state and obeys it; that is the whole relationship.
         assertThat(text).contains("isKeyguardLocked")
     }
+
+    @Test
+    fun `owned focused wake resolves despite a stale keyguard report and without a focus event`() {
+        val machine = WakeCycleMachine()
+        machine.onScreenOff(enabled = true, dedicated = true, nowMs = 5_000L)
+        assertThat(machine.onScreenOn(true, true, DapLockScreenPolicy.blocksWake(dedicatedWake), true, 5_248L))
+            .isEqualTo(WakeCycleState.VISIBLE)
+    }
+
+    @Test
+    fun `credential secure or device locked both refuse the dedicated exception until unlock`() {
+        val credentialStates = listOf(dedicatedWake.copy(deviceSecure = true), dedicatedWake.copy(deviceLocked = true))
+        for (wake in credentialStates) {
+            val machine = WakeCycleMachine()
+            machine.onScreenOff(enabled = true, dedicated = true, nowMs = 5_000L)
+            assertThat(machine.onScreenOn(true, true, DapLockScreenPolicy.blocksWake(wake), true, 5_248L))
+                .isEqualTo(WakeCycleState.WAITING_FOR_KEYGUARD)
+            val unlocked = wake.copy(keyguardLocked = false, deviceLocked = false)
+            assertThat(machine.onUnlockEvidence(true, true, DapLockScreenPolicy.blocksWake(unlocked), true, 5_505L))
+                .isEqualTo(WakeCycleState.VISIBLE)
+        }
+    }
+
+    @Test
+    fun `suppression requires interactive screen and current window focus to accept a stale report`() {
+        assertThat(DapLockScreenPolicy.blocksWake(dedicatedWake.copy(systemKeyguardSuppressed = false))).isTrue()
+        assertThat(DapLockScreenPolicy.blocksWake(dedicatedWake.copy(windowFocused = false))).isTrue()
+        assertThat(DapLockScreenPolicy.blocksWake(dedicatedWake.copy(screenInteractive = false))).isTrue()
+        assertThat(DapLockScreenPolicy.blocksWake(dedicatedWake.copy(keyguardLocked = false, deviceLocked = true))).isTrue()
+    }
+
+    private val dedicatedWake = WakeKeyguardState(
+        keyguardLocked = true,
+        deviceSecure = false,
+        deviceLocked = false,
+        systemKeyguardSuppressed = true,
+        screenInteractive = true,
+        windowFocused = true,
+    )
 }

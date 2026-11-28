@@ -31,8 +31,6 @@
     <string name="lyrics_mode_desc">Where the lyrics show while a song plays.</string>
     <string name="lyrics_mode_over_cover">Over the cover</string>
     <string name="lyrics_mode_full_page">Full page</string>
-    <string name="lyrics_mode_off">Off</string>
     <string name="lyrics_mode_over_cover_hint">Two lines under the cover, and the Lyrics page</string>
     <string name="lyrics_mode_full_page_hint">Only the Lyrics page</string>
-    <string name="lyrics_mode_off_hint">No lyrics in the player</string>
 </resources>

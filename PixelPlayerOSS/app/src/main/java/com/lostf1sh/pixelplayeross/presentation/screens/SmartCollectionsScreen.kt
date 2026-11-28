@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -191,6 +193,7 @@ fun SmartCollectionsContent(
     if (open == null) {
         CollectionList(
             state = state,
+            query = query,
             modifier = modifier,
             bottomContentPadding = bottomContentPadding,
             onCreate = { creating = true },
@@ -249,6 +252,7 @@ fun SmartCollectionsContent(
 @Composable
 private fun CollectionList(
     state: UiState,
+    query: String,
     modifier: Modifier,
     bottomContentPadding: androidx.compose.ui.unit.Dp,
     onCreate: () -> Unit,
@@ -261,8 +265,27 @@ private fun CollectionList(
         Spacer(modifier = modifier.fillMaxSize())
         return
     }
+    if (query.isNotBlank() && state.collections.isEmpty()) {
+        com.lostf1sh.pixelplayeross.presentation.components.LibrarySearchNoResults(query, modifier)
+        return
+    }
+    val listState = rememberLazyListState()
+    var preSearchIndex by remember { mutableIntStateOf(0) }
+    var preSearchOffset by remember { mutableIntStateOf(0) }
+    var wasFiltering by remember { mutableStateOf(query.isNotBlank()) }
+    LaunchedEffect(query.isNotBlank()) {
+        val nowFiltering = query.isNotBlank()
+        if (!wasFiltering && nowFiltering) {
+            preSearchIndex = listState.firstVisibleItemIndex
+            preSearchOffset = listState.firstVisibleItemScrollOffset
+        } else if (wasFiltering && !nowFiltering) {
+            listState.scrollToItem(preSearchIndex, preSearchOffset)
+        }
+        wasFiltering = nowFiltering
+    }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(bottom = bottomContentPadding),
     ) {
         item {

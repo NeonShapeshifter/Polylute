@@ -14,6 +14,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -154,6 +155,7 @@ internal fun MiniPlayerSeekLine(
                     }
                 }
             }
+            .graphicsLayer()
             .drawBehind {
                 if (!latestActiveProvider()) return@drawBehind
                 val seeking = seekFraction >= 0f

@@ -14,10 +14,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -93,6 +94,7 @@ fun AutoScrollingText(
     gradientWidth: Dp = 24.dp,
     canScroll: Boolean = true
 ) {
+    val latestGradientEdgeColorState = rememberUpdatedState(gradientEdgeColor)
     SubcomposeLayout(modifier = modifier.clipToBounds()) { constraints ->
         val textPlaceable = subcompose("text") {
             Text(text = text, style = style, maxLines = 1)
@@ -126,8 +128,8 @@ fun AutoScrollingText(
                     isScrolling = true
                 }
 
-                val animatedLeftGradientStartColor by animateColorAsState(
-                    targetValue = if (isScrolling) Color.Transparent else gradientEdgeColor,
+                val animatedLeftGradientStartColor = animateColorAsState(
+                    targetValue = if (isScrolling) Color.Transparent else latestGradientEdgeColorState.value,
                     animationSpec = tween(durationMillis = fadeAnimationDuration),
                     label = "LeftGradientStartColor"
                 )
@@ -136,26 +138,29 @@ fun AutoScrollingText(
                     modifier = Modifier
                         .clipToBounds()
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
+                        .drawWithCache {
+                            val edgeColor = latestGradientEdgeColorState.value
                             val gradientWidthPx = gradientWidth.toPx()
-
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(animatedLeftGradientStartColor, gradientEdgeColor),
-                                    startX = 0f,
-                                    endX = gradientWidthPx
-                                ),
-                                blendMode = BlendMode.DstIn
+                            val rightFadeBrush = Brush.horizontalGradient(
+                                colors = listOf(edgeColor, Color.Transparent),
+                                startX = size.width - gradientWidthPx,
+                                endX = size.width
                             )
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(gradientEdgeColor, Color.Transparent),
-                                    startX = size.width - gradientWidthPx,
-                                    endX = size.width
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(animatedLeftGradientStartColor.value, edgeColor),
+                                        startX = 0f,
+                                        endX = gradientWidthPx
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                                drawRect(
+                                    brush = rightFadeBrush,
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
                         }
                 ) {
                     Text(
@@ -163,7 +168,9 @@ fun AutoScrollingText(
                         style = style,
                         textAlign = textAlign,
                         maxLines = 1,
-                        modifier = Modifier.basicMarquee(
+                        modifier = Modifier
+                            .graphicsLayer()
+                            .basicMarquee(
                             // Bounded, not infinite. `basicMarquee` drives a per-frame translate
                             // for as long as it runs, so `Int.MAX_VALUE` here meant that any
                             // over-long title being visible during playback held the entire app at
@@ -188,17 +195,21 @@ fun AutoScrollingText(
                         .fillMaxWidth()
                         .clipToBounds()
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
+                        .drawWithCache {
+                            val edgeColor = latestGradientEdgeColorState.value
                             val gradientWidthPx = gradientWidth.toPx()
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(gradientEdgeColor, Color.Transparent),
-                                    startX = size.width - gradientWidthPx,
-                                    endX = size.width
-                                ),
-                                blendMode = BlendMode.DstIn
+                            val rightFadeBrush = Brush.horizontalGradient(
+                                colors = listOf(edgeColor, Color.Transparent),
+                                startX = size.width - gradientWidthPx,
+                                endX = size.width
                             )
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = rightFadeBrush,
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
                         }
                 ) {
                     Text(

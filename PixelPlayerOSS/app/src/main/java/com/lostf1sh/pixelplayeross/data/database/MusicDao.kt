@@ -265,7 +265,26 @@ data class SongSearchRow(
 
 @Dao
 interface MusicDao {
-    @Query("SELECT CASE WHEN s.album_artist = :name COLLATE NOCASE AND s.mb_album_artist_id IS NOT NULL THEN s.mb_album_artist_id ELSE s.mb_artist_id END FROM songs s WHERE ((s.artist_name = :name COLLATE NOCASE OR EXISTS (SELECT 1 FROM song_artist_cross_ref x JOIN artists a ON a.id = x.artist_id WHERE x.song_id = s.id AND x.is_primary = 1 AND a.name = :name COLLATE NOCASE)) AND s.mb_artist_id IS NOT NULL) OR (s.album_artist = :name COLLATE NOCASE AND s.mb_album_artist_id IS NOT NULL) LIMIT 1")
+    // Resolve linked songs for the requested artist once. A correlated EXISTS can scan
+    // every primary link again for each song and monopolize the library's read connections.
+    @Query("""
+        SELECT CASE
+            WHEN s.album_artist = :name COLLATE NOCASE AND s.mb_album_artist_id IS NOT NULL
+            THEN s.mb_album_artist_id ELSE s.mb_artist_id
+        END
+        FROM songs s
+        WHERE (s.album_artist = :name COLLATE NOCASE AND s.mb_album_artist_id IS NOT NULL)
+            OR (s.mb_artist_id IS NOT NULL AND (
+                s.artist_name = :name COLLATE NOCASE OR s.id IN (
+                    SELECT x.song_id FROM song_artist_cross_ref x
+                    WHERE x.is_primary = 1 AND x.artist_id IN (
+                        SELECT id FROM artists WHERE name = :name COLLATE NOCASE
+                    )
+                )
+            ))
+        ORDER BY s.id
+        LIMIT 1
+    """)
     suspend fun taggedArtistId(name: String): String?
 
     @Query("SELECT mb_release_id FROM songs WHERE album_name = :album COLLATE NOCASE AND (album_artist = :artist COLLATE NOCASE OR artist_name = :artist COLLATE NOCASE) AND mb_release_id IS NOT NULL LIMIT 1")

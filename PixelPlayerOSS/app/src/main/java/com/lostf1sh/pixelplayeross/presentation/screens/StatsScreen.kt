@@ -193,8 +193,8 @@ internal fun StatsContent(
                 bottom = LocalDapPlayerShelfHeight.current + 24.dp,
             ),
         ) {
-            item(key = "title") { DapScreenTitle(text = stringResource(R.string.stats_title)) }
-            item(key = "layer") {
+            item(key = "title", contentType = "screen_title") { DapScreenTitle(text = stringResource(R.string.stats_title)) }
+            item(key = "layer", contentType = "layer_picker") {
                 val labels = StatsLayer.entries.associateWith { stringResource(layerLabel(it)) }
                 DapSegmentedPicker(
                     options = StatsLayer.entries,
@@ -230,7 +230,7 @@ private fun LazyListScope.summaryFace(
     onSeeAll: (StatsList) -> Unit,
     onRetry: () -> Unit,
 ) {
-    item(key = "range") {
+    item(key = "range", contentType = "range_picker") {
         val selected = (ui.period as? StatsPeriod.Preset)?.range ?: StatsTimeRange.WEEK
         val labels = StatsTimeRange.entries.associateWith { stringResource(rangeLabel(it)) }
         DapSegmentedPicker(
@@ -242,15 +242,15 @@ private fun LazyListScope.summaryFace(
             modifier = Modifier.padding(top = DapSpacing.Md),
         )
     }
-    item(key = "sort") { SortRow(ui.rankMode, onMode) }
+    item(key = "sort", contentType = "sort_row") { SortRow(ui.rankMode, onMode) }
     if (ui.hasImportedHistory) {
-        item(key = "include-imported") {
+        item(key = "include-imported", contentType = "include_imported") {
             IncludeImportedRow(ui.includeImportedHistory, onIncludeImportedChanged)
         }
     }
 
     when {
-        report == null && ui.failed -> item(key = "failed") {
+        report == null && ui.failed -> item(key = "failed", contentType = "empty_state") {
             DapEmptyState(
                 title = stringResource(R.string.stats_state_error_title),
                 message = stringResource(R.string.stats_state_error_body),
@@ -258,17 +258,17 @@ private fun LazyListScope.summaryFace(
                 action = { DapTextAction(label = stringResource(R.string.stats_state_retry), onClick = onRetry) },
             )
         }
-        report == null -> item(key = "loading") {
+        report == null -> item(key = "loading", contentType = "loading_skeleton") {
             Column(Modifier.fillMaxWidth().padding(top = DapSpacing.SectionGap)) { DapSkeletonList(count = 7) }
         }
-        report.historyStartMs == null -> item(key = "no-history") {
+        report.historyStartMs == null -> item(key = "no-history", contentType = "empty_state") {
             DapEmptyState(
                 title = stringResource(R.string.stats_state_empty_title),
                 message = stringResource(R.string.stats_state_empty_body),
                 modifier = Modifier.padding(vertical = DapSpacing.GroupGap),
             )
         }
-        report.isEmpty -> item(key = "range-empty") {
+        report.isEmpty -> item(key = "range-empty", contentType = "empty_state") {
             DapEmptyState(
                 title = stringResource(R.string.stats_state_range_empty_title),
                 message = stringResource(R.string.stats_state_range_empty_body),
@@ -286,9 +286,9 @@ private fun LazyListScope.topFace(
     onIncludeImportedChanged: (Boolean) -> Unit,
     actions: TopActions,
 ) {
-    item(key = "sort") { SortRow(ui.rankMode, onMode) }
+    item(key = "sort", contentType = "sort_row") { SortRow(ui.rankMode, onMode) }
     if (ui.hasImportedHistory) {
-        item(key = "include-imported") {
+        item(key = "include-imported", contentType = "include_imported") {
             IncludeImportedRow(ui.includeImportedHistory, onIncludeImportedChanged)
         }
     }
@@ -365,7 +365,7 @@ private fun FullRanking(kind: StatsList, report: StatsReport, look: StatsLook) {
             bottom = LocalDapPlayerShelfHeight.current + 24.dp,
         ),
     ) {
-        item(key = "full-title") {
+        item(key = "full-title", contentType = "screen_title") {
             DapScreenTitle(
                 text = rankingTitle(kind),
                 trailing = { DapTitleMeta(total.toString()) },
@@ -373,10 +373,10 @@ private fun FullRanking(kind: StatsList, report: StatsReport, look: StatsLook) {
             Spacer(Modifier.height(DapSpacing.Sm))
         }
         when (kind) {
-            StatsList.SONGS -> itemsIndexed(report.rankings.songs(look.mode), key = { idx, row -> row.key.ifEmpty { row.item?.identity ?: "song-$idx" } }) { index, row -> SongRankRow(index + 1, row, look) }
-            StatsList.ARTISTS -> itemsIndexed(report.rankings.artists(look.mode), key = { _, row -> row.name }) { index, row -> ArtistRankRow(index + 1, row, look) }
-            StatsList.ALBUMS -> itemsIndexed(report.rankings.albums(look.mode), key = { _, row -> row.key }) { index, row -> AlbumRankRow(index + 1, row, look) }
-            StatsList.GENRES -> itemsIndexed(report.rankings.genres(look.mode), key = { _, row -> row.name }) { index, row -> GenreRankRow(index + 1, row, look) }
+            StatsList.SONGS -> itemsIndexed(report.rankings.songs(look.mode), key = { idx, row -> row.key.ifEmpty { row.item?.identity ?: "song-$idx" } }, contentType = { _, _ -> "song_rank" }) { index, row -> SongRankRow(index + 1, row, look) }
+            StatsList.ARTISTS -> itemsIndexed(report.rankings.artists(look.mode), key = { _, row -> row.name }, contentType = { _, _ -> "artist_rank" }) { index, row -> ArtistRankRow(index + 1, row, look) }
+            StatsList.ALBUMS -> itemsIndexed(report.rankings.albums(look.mode), key = { _, row -> row.key }, contentType = { _, _ -> "album_rank" }) { index, row -> AlbumRankRow(index + 1, row, look) }
+            StatsList.GENRES -> itemsIndexed(report.rankings.genres(look.mode), key = { _, row -> row.name }, contentType = { _, _ -> "genre_rank" }) { index, row -> GenreRankRow(index + 1, row, look) }
         }
     }
 }

@@ -47,7 +47,10 @@ class MaintenanceOverrideStore @Inject constructor(
     /** Synchronous read for callers on the broadcast path that cannot await a flow. */
     fun current(): MaintenanceOverrides = _state.value
 
-    fun isActive(override: MaintenanceOverride): Boolean = override.id in _state.value.activeIds
+    /** Reads the override even when a different store instance wrote it. */
+    fun isActive(override: MaintenanceOverride): Boolean =
+        MaintenanceOverridePolicy.allowed(override) &&
+            override.id in preferences.getStringSet(KEY_ACTIVE_IDS, emptySet()).orEmpty()
 
     fun setActive(override: MaintenanceOverride, active: Boolean) {
         if (!MaintenanceOverridePolicy.allowed(override)) return

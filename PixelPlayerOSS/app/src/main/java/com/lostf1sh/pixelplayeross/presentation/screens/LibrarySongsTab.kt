@@ -109,6 +109,29 @@ fun LibrarySongsTab(
     var lastHandledSongSortKey by remember { mutableStateOf(sortOption.storageKey) }
     var pendingSongSortScrollReset by remember { mutableStateOf(false) }
     var songSortSawRefreshLoading by remember { mutableStateOf(false) }
+    var pendingSortResetToken by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var preSearchScrollIndex by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var preSearchScrollOffset by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var wasFiltering by remember { mutableStateOf(filtering) }
+    var pendingPreSearchRestore by remember { mutableStateOf(false) }
+    LaunchedEffect(filtering) {
+        if (!wasFiltering && filtering) {
+            preSearchScrollIndex = listState.firstVisibleItemIndex
+            preSearchScrollOffset = listState.firstVisibleItemScrollOffset
+            pendingPreSearchRestore = false
+            listState.scrollToItem(0)
+        } else if (wasFiltering && !filtering) {
+            pendingPreSearchRestore = true
+        }
+        wasFiltering = filtering
+    }
+    LaunchedEffect(pendingPreSearchRestore, songs.itemCount) {
+        if (!pendingPreSearchRestore) return@LaunchedEffect
+        if (songs.itemCount > preSearchScrollIndex) {
+            listState.scrollToItem(preSearchScrollIndex, preSearchScrollOffset)
+            pendingPreSearchRestore = false
+        }
+    }
     // B24-Q2: the id is read inside LocateCurrentSongEffects' effects, never in this body, so a song change does not re-run it.
     val currentSongId = rememberCurrentSongIdState(playerViewModel)
 
@@ -163,7 +186,17 @@ fun LibrarySongsTab(
         lastHandledSongSortKey = currentSortKey
         pendingSongSortScrollReset = true
         songSortSawRefreshLoading = false
+        pendingSortResetToken++
         listState.scrollToItem(0)
+    }
+
+    LaunchedEffect(pendingSortResetToken) {
+        if (!pendingSongSortScrollReset) return@LaunchedEffect
+        // If the new sort's refresh never transitions through Loading (e.g., cached flow), disarm so a later scroll-time refresh cannot jump to 0.
+        kotlinx.coroutines.delay(500)
+        if (pendingSongSortScrollReset && !songSortSawRefreshLoading) {
+            pendingSongSortScrollReset = false
+        }
     }
 
     LaunchedEffect(songs.loadState.refresh, pendingSongSortScrollReset) {
@@ -176,20 +209,29 @@ fun LibrarySongsTab(
         listState.scrollToItem(0)
         pendingSongSortScrollReset = false
     }
-    
-    val refreshState = songs.loadState.refresh
-    val reachedEndOfPagination = songs.loadState.append.endOfPaginationReached
-    val shouldShowInitialLoading = songs.itemCount == 0 && (
-        isLoading ||
-            refreshState is LoadState.Loading ||
-            (refreshState is LoadState.NotLoading && !reachedEndOfPagination)
-    )
 
     val searchQuery = com.lostf1sh.pixelplayeross.presentation.components.LocalLibraryTabQueries.current[LibraryTabId.SONGS].orEmpty()
-    when {
-        searchQuery.isNotBlank() && songs.itemCount == 0 && refreshState !is LoadState.Loading && refreshState !is LoadState.Error ->
+    val currentSearchQuery by rememberUpdatedState(searchQuery)
+    val currentIsLoading by rememberUpdatedState(isLoading)
+    val listPhase by remember(songs) {
+        androidx.compose.runtime.derivedStateOf {
+            val refreshState = songs.loadState.refresh
+            val reachedEndOfPagination = songs.loadState.append.endOfPaginationReached
+            val count = songs.itemCount
+            when {
+                currentSearchQuery.isNotBlank() && count == 0 && refreshState !is LoadState.Loading && refreshState !is LoadState.Error -> 0
+                refreshState is LoadState.Error && count == 0 -> 1
+                count == 0 && (currentIsLoading || refreshState is LoadState.Loading || (refreshState is LoadState.NotLoading && !reachedEndOfPagination)) -> 2
+                count == 0 && refreshState is LoadState.NotLoading && reachedEndOfPagination -> 3
+                else -> 4
+            }
+        }
+    }
+
+    when (listPhase) {
+        0 ->
             com.lostf1sh.pixelplayeross.presentation.components.LibrarySearchNoResults(searchQuery)
-        refreshState is LoadState.Error && songs.itemCount == 0 -> {
+        1 -> {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -218,7 +260,8 @@ fun LibrarySongsTab(
                 }
             }
         }
-        shouldShowInitialLoading -> {
+        2 -> {
+            val skeletonListState = rememberLazyListState()
             LazyColumn(
                 modifier = Modifier
                     .padding(start = 12.dp, end = 24.dp, bottom = 6.dp)
@@ -231,7 +274,7 @@ fun LibrarySongsTab(
                         )
                     )
                     .fillMaxSize(),
-                state = listState,
+                state = skeletonListState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = bottomBarHeight + LocalDapPlayerShelfHeight.current + extraBottomGap)
             ) {
@@ -247,7 +290,7 @@ fun LibrarySongsTab(
                 }
             }
         }
-        songs.itemCount == 0 && refreshState is LoadState.NotLoading && reachedEndOfPagination -> {
+        3 -> {
             LibraryExpressiveEmptyState(
                 tabId = LibraryTabId.SONGS,
                 storageFilter = storageFilter,

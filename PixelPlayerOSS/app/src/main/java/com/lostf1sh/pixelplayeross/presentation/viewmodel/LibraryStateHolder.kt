@@ -6,8 +6,9 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import androidx.paging.filter
+import androidx.paging.PagingData
 import androidx.compose.ui.graphics.toArgb
 import com.lostf1sh.pixelplayeross.data.model.Album
 import com.lostf1sh.pixelplayeross.data.model.Artist
@@ -17,6 +18,7 @@ import com.lostf1sh.pixelplayeross.data.model.Song
 import com.lostf1sh.pixelplayeross.data.model.SortOption
 import com.lostf1sh.pixelplayeross.data.preferences.UserPreferencesRepository
 import com.lostf1sh.pixelplayeross.data.repository.MusicRepository
+import com.lostf1sh.pixelplayeross.di.MainAppScope
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -52,6 +54,8 @@ class LibraryStateHolder @Inject constructor(
     private val musicRepository: MusicRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     genreImagery: GenreImagery,
+    // MainActivity and ExternalPlayerActivity each have a player ViewModel and share this library.
+    @MainAppScope private val scope: CoroutineScope,
 ) {
 
     val tabSearch = LibraryTabSearch()
@@ -96,28 +100,62 @@ class LibraryStateHolder @Inject constructor(
         }
     }
 
-    /** A new query re-subscribes to the cold Pager; its page events are never collected twice. */
+    /**
+     * B80-C / B82-D: When not searching, keep the cold Room Pager directly. When searching, load the sorted list
+     * once per sort/filter combination on IO, pre-fold each row's searchable fields once on Default, and on every
+     * keystroke filter and rank directly against the pre-folded strings with zero per-row TextFold.fold calls.
+     */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private fun <T : Any> kotlinx.coroutines.flow.Flow<androidx.paging.PagingData<T>>.searchIn(
+    private fun <P, T : Any> pagedOrFiltered(
         tab: LibraryTabId,
-        matches: (String, T) -> Boolean,
-    ): kotlinx.coroutines.flow.Flow<androidx.paging.PagingData<T>> =
-        tabSearch.queries.map { it[tab].orEmpty() }.distinctUntilChanged().flatMapLatest { query ->
-            this@searchIn.map { pages ->
-                if (query.isBlank()) pages
-                else pages.filter { row -> withContext(Dispatchers.Default) { matches(query, row) } }
+        paramsFlow: kotlinx.coroutines.flow.Flow<P>,
+        pagedFlow: (P) -> kotlinx.coroutines.flow.Flow<PagingData<T>>,
+        loadAllSorted: suspend (P) -> List<T>,
+        fieldsOf: (T) -> Array<String>,
+    ): kotlinx.coroutines.flow.Flow<PagingData<T>> {
+        val queryFlow = tabSearch.queries.map { it[tab].orEmpty() }.distinctUntilChanged()
+        val searchingFlow = queryFlow.map { it.isNotBlank() }.distinctUntilChanged()
+        return searchingFlow.flatMapLatest { searching ->
+            if (!searching) {
+                paramsFlow.flatMapLatest { params -> pagedFlow(params) }.flowOn(Dispatchers.IO)
+            } else {
+                paramsFlow.flatMapLatest { params ->
+                    flow {
+                        val sorted = withContext(Dispatchers.IO) { loadAllSorted(params) }
+                        emit(withContext(Dispatchers.Default) { PreFoldedLibraryRows(sorted, fieldsOf) })
+                    }.flatMapLatest { prefolded ->
+                        queryFlow.map { query ->
+                            val needle = LibraryTabSearch.foldQuery(query)
+                            if (needle.isEmpty()) {
+                                LibraryTabSearch.staticPagingData(prefolded.items)
+                            } else {
+                                withContext(Dispatchers.Default) {
+                                    LibraryTabSearch.staticPagingData(prefolded.filterAndRank(needle))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val songsPagingFlow: kotlinx.coroutines.flow.Flow<androidx.paging.PagingData<Song>> =
-        kotlinx.coroutines.flow.combine(_currentSongSortOption, effectiveStorageFilter) { sort, filter ->
+    val songsPagingFlow: kotlinx.coroutines.flow.Flow<PagingData<Song>> = pagedOrFiltered(
+        tab = LibraryTabId.SONGS,
+        paramsFlow = kotlinx.coroutines.flow.combine(_currentSongSortOption, effectiveStorageFilter) { sort, filter ->
             sort to filter
-        }.flatMapLatest { (sortOption, filter) ->
-            musicRepository.getPaginatedSongs(sortOption, filter)
-        }
-        .flowOn(Dispatchers.IO)
-        .searchIn(LibraryTabId.SONGS) { query, row -> LibraryTabSearch.songMatches(query, row) }
+        },
+        pagedFlow = { (sortOption, filter) -> musicRepository.getPaginatedSongs(sortOption, filter) },
+        loadAllSorted = { (sortOption, filter) ->
+            musicRepository.getSongsPage(
+                limit = Int.MAX_VALUE,
+                offset = 0,
+                sortOption = sortOption,
+                storageFilter = filter,
+            ).ifEmpty { _allSongs.value }
+        },
+        fieldsOf = LibraryTabSearch::songFields,
+    )
 
     private val _currentAlbumSortOption = MutableStateFlow<SortOption>(SortOption.AlbumTitleAZ)
     val currentAlbumSortOption = _currentAlbumSortOption.asStateFlow()
@@ -131,39 +169,61 @@ class LibraryStateHolder @Inject constructor(
     private val _currentFavoriteSortOption = MutableStateFlow<SortOption>(SortOption.LikedSongDateLiked)
     val currentFavoriteSortOption = _currentFavoriteSortOption.asStateFlow()
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val albumsPagingFlow: kotlinx.coroutines.flow.Flow<androidx.paging.PagingData<Album>> =
-        kotlinx.coroutines.flow.combine(
+    val albumsPagingFlow: kotlinx.coroutines.flow.Flow<PagingData<Album>> = pagedOrFiltered(
+        tab = LibraryTabId.ALBUMS,
+        paramsFlow = kotlinx.coroutines.flow.combine(
             _currentAlbumSortOption,
             effectiveStorageFilter,
-            userPreferencesRepository.minTracksPerAlbumFlow
+            userPreferencesRepository.minTracksPerAlbumFlow,
         ) { sort, filter, minTracks ->
             Triple(sort, filter, minTracks)
-        }.flatMapLatest { (sortOption, filter, minTracks) ->
-            musicRepository.getPaginatedAlbums(sortOption, filter, minTracks)
-        }
-        .flowOn(Dispatchers.IO)
-        .searchIn(LibraryTabId.ALBUMS) { query, row -> LibraryTabSearch.matchesQuery(query, row.title, row.artist) }
+        },
+        pagedFlow = { (sortOption, filter, minTracks) -> musicRepository.getPaginatedAlbums(sortOption, filter, minTracks) },
+        loadAllSorted = { (sortOption, filter, minTracks) ->
+            musicRepository.getAlbumsPage(
+                limit = Int.MAX_VALUE,
+                offset = 0,
+                sortOption = sortOption,
+                storageFilter = filter,
+                minTracks = minTracks,
+            ).ifEmpty { _albums.value }
+        },
+        fieldsOf = { row -> arrayOf(row.title, row.artist) },
+    )
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val artistsPagingFlow: kotlinx.coroutines.flow.Flow<androidx.paging.PagingData<Artist>> =
-        kotlinx.coroutines.flow.combine(_currentArtistSortOption, effectiveStorageFilter) { sort, filter ->
+    val artistsPagingFlow: kotlinx.coroutines.flow.Flow<PagingData<Artist>> = pagedOrFiltered(
+        tab = LibraryTabId.ARTISTS,
+        paramsFlow = kotlinx.coroutines.flow.combine(_currentArtistSortOption, effectiveStorageFilter) { sort, filter ->
             sort to filter
-        }.flatMapLatest { (sortOption, filter) ->
-            musicRepository.getPaginatedArtists(sortOption, filter)
-        }
-        .flowOn(Dispatchers.IO)
-        .searchIn(LibraryTabId.ARTISTS) { query, row -> LibraryTabSearch.matchesQuery(query, row.name) }
+        },
+        pagedFlow = { (sortOption, filter) -> musicRepository.getPaginatedArtists(sortOption, filter) },
+        loadAllSorted = { (sortOption, filter) ->
+            musicRepository.getArtistsPage(
+                limit = Int.MAX_VALUE,
+                offset = 0,
+                sortOption = sortOption,
+                storageFilter = filter,
+            ).ifEmpty { _artists.value }
+        },
+        fieldsOf = { row -> arrayOf(row.name) },
+    )
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val favoritesPagingFlow: kotlinx.coroutines.flow.Flow<androidx.paging.PagingData<Song>> =
-        kotlinx.coroutines.flow.combine(_currentFavoriteSortOption, effectiveStorageFilter) { sort, filter ->
+    val favoritesPagingFlow: kotlinx.coroutines.flow.Flow<PagingData<Song>> = pagedOrFiltered(
+        tab = LibraryTabId.LIKED,
+        paramsFlow = kotlinx.coroutines.flow.combine(_currentFavoriteSortOption, effectiveStorageFilter) { sort, filter ->
             sort to filter
-        }.flatMapLatest { (sortOption, storageFilter) ->
-            musicRepository.getPaginatedFavoriteSongs(sortOption, storageFilter)
-        }
-        .flowOn(Dispatchers.IO)
-        .searchIn(LibraryTabId.LIKED) { query, row -> LibraryTabSearch.songMatches(query, row) }
+        },
+        pagedFlow = { (sortOption, storageFilter) -> musicRepository.getPaginatedFavoriteSongs(sortOption, storageFilter) },
+        loadAllSorted = { (sortOption, storageFilter) ->
+            musicRepository.getFavoriteSongsPage(
+                limit = Int.MAX_VALUE,
+                offset = 0,
+                sortOption = sortOption,
+                storageFilter = storageFilter,
+            )
+        },
+        fieldsOf = LibraryTabSearch::songFields,
+    )
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val favoriteSongCountFlow: kotlinx.coroutines.flow.Flow<Int> = effectiveStorageFilter
@@ -210,22 +270,21 @@ class LibraryStateHolder @Inject constructor(
         .flowOn(Dispatchers.Default)
 
 
-    private var scope: CoroutineScope? = null
-
     /**
      * Completes once the saved sort and storage filter have been read into the state above (B24-Q1). Until then the state holds
      * its defaults, which are not what the Library shows; an action that has to name "the list as the Library shows it" before
      * any screen has (the Quick Settings tile on a cold start) waits for this.
      */
     private val selectionLoaded = CompletableDeferred<Unit>()
+    private var selectionLoadJob: Job? = null
 
     suspend fun awaitSelectionLoaded() {
         selectionLoaded.await()
     }
 
-    fun initialize(scope: CoroutineScope) {
-        this.scope = scope
-        scope.launch {
+    fun initialize() {
+        if (selectionLoaded.isCompleted || selectionLoadJob?.isActive == true) return
+        selectionLoadJob = scope.launch {
             try {
                 loadSavedSelection()
             } finally {
@@ -236,25 +295,21 @@ class LibraryStateHolder @Inject constructor(
 
     private suspend fun loadSavedSelection() {
         val songSortKey = userPreferencesRepository.songsSortOptionFlow.first()
-        _currentSongSortOption.value = SortOption.SONGS.find { it.storageKey == songSortKey } ?: SortOption.SongDefaultOrder
+        _currentSongSortOption.value = SortOption.fromStorageKey(songSortKey, SortOption.SONGS, SortOption.SongTitleAZ)
 
         val albumSortKey = userPreferencesRepository.albumsSortOptionFlow.first()
-        _currentAlbumSortOption.value = SortOption.ALBUMS.find { it.storageKey == albumSortKey } ?: SortOption.AlbumTitleAZ
+        _currentAlbumSortOption.value = SortOption.fromStorageKey(albumSortKey, SortOption.ALBUMS, SortOption.AlbumTitleAZ)
 
         val artistSortKey = userPreferencesRepository.artistsSortOptionFlow.first()
-        _currentArtistSortOption.value = SortOption.ARTISTS.find { it.storageKey == artistSortKey } ?: SortOption.ArtistNameAZ
+        _currentArtistSortOption.value = SortOption.fromStorageKey(artistSortKey, SortOption.ARTISTS, SortOption.ArtistNameAZ)
 
         val folderSortKey = userPreferencesRepository.foldersSortOptionFlow.first()
-        _currentFolderSortOption.value = SortOption.FOLDERS.find { it.storageKey == folderSortKey } ?: SortOption.FolderNameAZ
+        _currentFolderSortOption.value = SortOption.fromStorageKey(folderSortKey, SortOption.FOLDERS, SortOption.FolderNameAZ)
 
         val likedSortKey = userPreferencesRepository.likedSongsSortOptionFlow.first()
-        _currentFavoriteSortOption.value = SortOption.LIKED.find { it.storageKey == likedSortKey } ?: SortOption.LikedSongDateLiked
+        _currentFavoriteSortOption.value = SortOption.fromStorageKey(likedSortKey, SortOption.LIKED, SortOption.LikedSongDateLiked)
 
         _currentStorageFilter.value = userPreferencesRepository.lastStorageFilterFlow.first()
-    }
-
-    fun onCleared() {
-        scope = null
     }
 
     private var songsJob: Job? = null
@@ -277,7 +332,7 @@ class LibraryStateHolder @Inject constructor(
         Timber.tag("LibraryStateHolder").d("startObservingLibraryData called.")
         needsReloadAfterTrim = false
 
-        songsJob = scope?.launch {
+        songsJob = scope.launch {
             _isLoadingLibrary.value = true
             musicRepository.getAudioFiles().conflate().collect { songs ->
                 val immutableSongs = withContext(Dispatchers.Default) { songs.toImmutableList() }
@@ -286,12 +341,11 @@ class LibraryStateHolder @Inject constructor(
                 _allSongs.value = immutableSongs
                 _allSongsById.value = songsMap
 
-                sortSongs(_currentSongSortOption.value, persist = false)
                 _isLoadingLibrary.value = false
             }
         }
 
-        albumsJob = scope?.launch {
+        albumsJob = scope.launch {
             _isLoadingCategories.value = true
             @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
             kotlinx.coroutines.flow.combine(
@@ -310,7 +364,7 @@ class LibraryStateHolder @Inject constructor(
             }
         }
 
-        artistsJob = scope?.launch {
+        artistsJob = scope.launch {
             _isLoadingCategories.value = true
             @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
             effectiveStorageFilter.flatMapLatest { filter ->
@@ -324,7 +378,7 @@ class LibraryStateHolder @Inject constructor(
             }
         }
 
-        foldersJob = scope?.launch {
+        foldersJob = scope.launch {
             @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
             effectiveStorageFilter.flatMapLatest { filter ->
                 musicRepository.getMusicFolders(effectiveFoldersStorageFilter(filter))
@@ -375,7 +429,8 @@ class LibraryStateHolder @Inject constructor(
      */
     fun sortSongs(sortOption: SortOption, persist: Boolean = true) {
         val safe = sortOption.takeIf { it in SortOption.SONGS } ?: SortOption.SongDefaultOrder
-        scope?.launch {
+        scope.launch {
+            awaitSelectionLoaded()
             if (persist && _currentSongSortOption.value.storageKey == safe.storageKey) {
                 return@launch
             }
@@ -388,7 +443,8 @@ class LibraryStateHolder @Inject constructor(
 
     fun sortAlbums(sortOption: SortOption, persist: Boolean = true) {
         val safe = sortOption.takeIf { it in SortOption.ALBUMS } ?: SortOption.AlbumTitleAZ
-        scope?.launch {
+        scope.launch {
+            awaitSelectionLoaded()
             if (persist && _currentAlbumSortOption.value.storageKey == safe.storageKey) {
                 return@launch
             }
@@ -400,13 +456,14 @@ class LibraryStateHolder @Inject constructor(
             val sorted = withContext(Dispatchers.Default) {
                 sortAlbumsList(_albums.value, safe).toImmutableList()
             }
-            _albums.value = sorted
+            if (_currentAlbumSortOption.value == safe) _albums.value = sorted
         }
     }
 
     fun sortArtists(sortOption: SortOption, persist: Boolean = true) {
         val safe = sortOption.takeIf { it in SortOption.ARTISTS } ?: SortOption.ArtistNameAZ
-        scope?.launch {
+        scope.launch {
+            awaitSelectionLoaded()
             if (persist && _currentArtistSortOption.value.storageKey == safe.storageKey) {
                 return@launch
             }
@@ -418,13 +475,14 @@ class LibraryStateHolder @Inject constructor(
             val sorted = withContext(Dispatchers.Default) {
                 sortArtistsList(_artists.value, safe).toImmutableList()
             }
-            _artists.value = sorted
+            if (_currentArtistSortOption.value == safe) _artists.value = sorted
         }
     }
 
     fun sortFolders(sortOption: SortOption, persist: Boolean = true) {
         val safe = sortOption.takeIf { it in SortOption.FOLDERS } ?: SortOption.FolderNameAZ
-        scope?.launch {
+        scope.launch {
+            awaitSelectionLoaded()
             if (persist && _currentFolderSortOption.value.storageKey == safe.storageKey) {
                 return@launch
             }
@@ -436,7 +494,7 @@ class LibraryStateHolder @Inject constructor(
             val sorted = withContext(Dispatchers.Default) {
                 sortFoldersList(_musicFolders.value, safe).toImmutableList()
             }
-            _musicFolders.value = sorted
+            if (_currentFolderSortOption.value == safe) _musicFolders.value = sorted
         }
     }
 
@@ -554,14 +612,16 @@ class LibraryStateHolder @Inject constructor(
     }
 
     fun sortFavoriteSongs(sortOption: SortOption, persist: Boolean = true) {
-        scope?.launch {
-            if (persist && _currentFavoriteSortOption.value.storageKey == sortOption.storageKey) {
+        val safe = sortOption.takeIf { it in SortOption.LIKED } ?: SortOption.LikedSongDateLiked
+        scope.launch {
+            awaitSelectionLoaded()
+            if (persist && _currentFavoriteSortOption.value.storageKey == safe.storageKey) {
                 return@launch
             }
+            _currentFavoriteSortOption.value = safe
             if (persist) {
-                userPreferencesRepository.setLikedSongsSortOption(sortOption.storageKey)
+                userPreferencesRepository.setLikedSongsSortOption(safe.storageKey)
             }
-            _currentFavoriteSortOption.value = sortOption
         }
     }
 
@@ -583,7 +643,7 @@ class LibraryStateHolder @Inject constructor(
 
     fun setStorageFilter(filter: com.lostf1sh.pixelplayeross.data.model.StorageFilter) {
         _currentStorageFilter.value = filter
-        scope?.launch {
+        scope.launch {
             userPreferencesRepository.saveLastStorageFilter(filter)
         }
     }
@@ -627,7 +687,7 @@ class LibraryStateHolder @Inject constructor(
     }
 
     fun restoreAfterTrimIfNeeded() {
-        if (!needsReloadAfterTrim || scope == null) return
+        if (!needsReloadAfterTrim) return
         startObservingLibraryData()
     }
 }

@@ -526,7 +526,7 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
                 accent = dapAccent,
                 systemDark = systemDarkTheme,
                 albumArtColorScheme = playerViewModel.currentAlbumArtColorSchemePair,
-                themedCoverUri = playerViewModel.currentThemedAlbumArtUri,
+                themedCoverUri = playerViewModel.currentCoverArtUri,
                 fields = coverGlassFields,
             )
             val glassScene = appPainting.scene
@@ -754,6 +754,7 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
                                 },
                                 onRevealingChange = { lockRevealing = it },
                                 cover = lockCover,
+                                systemKeyguardSuppressed = dapDeviceOwnerController::isSystemKeyguardSuppressed,
                             )
                         }
                         if (!mediaPermissionGranted && !isBenchmarkMode) {

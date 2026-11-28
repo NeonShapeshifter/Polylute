@@ -93,6 +93,7 @@ internal fun FullPlayerScreen(
     pageSlots: PlayerPageSlots = PlayerPageSlots(),
     /** False where a window cannot reach the Safety authority's Hilt component (a JVM test); true in the app. */
     mountModalInputBridge: Boolean = true,
+    pagesOverride: PlayerPagesState? = null,
 ) {
     val song = state.cover.song
     var showArtistPicker by rememberSaveable { mutableStateOf(false) }
@@ -107,9 +108,9 @@ internal fun FullPlayerScreen(
     // B29-L7: the queue swipe starts at the transport controls and below (see [QueueSwipePolicy]).
     val queueZone = remember { QueueSwipeZone() }
 
-    // B56-3.4: with the lyrics mode "Off" there is no Lyrics page: the pager is Menu, Player, Details. It starts again on Player when the mode changes.
+    // B56-3.4 / B80: keep the pager state and page list from the same snapshot, and harden the pager against a shrinking list.
     val lyricsMode = state.lyrics.mode
-    val pages = key(lyricsMode.hasLyricsPage) { rememberPlayerPagesState(lyricsPage = lyricsMode.hasLyricsPage) }
+    val pages = pagesOverride ?: key(lyricsMode.hasLyricsPage) { rememberPlayerPagesState(lyricsPage = lyricsMode.hasLyricsPage) }
     var showLyricsModes by rememberSaveable { mutableStateOf(false) }
     // the Lyrics page, or, where there is none, the small sheet that brings it back
     val lyricsEntry = rememberPlayerLyricsEntry(song.id, state.lyrics, actions) {
@@ -255,68 +256,73 @@ internal fun FullPlayerScreen(
             val detailsLabel = stringResource(R.string.player_header_details)
             val closeLabel = stringResource(R.string.player_action_close)
             val topInset = paddingValues.calculateTopPadding()
-            HorizontalPager(
-                state = pages.pager,
-                modifier = Modifier
-                    .fillMaxSize()
-                    // The back edges are the system's: a drag that starts there is Back, not a page.
-                    .respectSystemBackEdgesForHorizontalDrag()
-                    .testTag(PlayerPagesTags.Pager)
-                    // The three pages beside Player have no button of their own on Player (the menu has none at all): a screen reader gets
-                    // them as actions.
-                    .semantics {
-                        customActions = listOf(
-                            CustomAccessibilityAction(closeLabel) { actions.onCollapse(); true },
-                            CustomAccessibilityAction(optionsLabel) { pages.goTo(PlayerPage.MENU); true },
-                            CustomAccessibilityAction(lyricsLabel) { lyricsEntry.open(); true },
-                            CustomAccessibilityAction(detailsLabel) { pages.goTo(PlayerPage.DETAILS); true },
-                        )
-                    },
-                // lazy: a page is composed while any of it is on screen, and not before
-                beyondViewportPageCount = 0,
-                key = { pages.pages[it].ordinal },
-            ) { index ->
-                when (pages.pages[index]) {
-                    PlayerPage.MENU -> Box(Modifier.fillMaxSize().padding(top = topInset).testTag(PlayerPagesTags.Menu)) {
-                        pageSlots.menu(pages)
-                    }
-
-                    PlayerPage.PLAYER -> Box(Modifier.fillMaxSize().testTag(PlayerPagesTags.Player)) {
-                        if (isLandscape) {
-                            FullPlayerLandscapeContent(
-                                paddingValues = paddingValues,
-                                albumCoverSection = coverSurface,
-                                songMetadataSection = trackInfoSurface,
-                                playerProgressSection = progressSurface,
-                                controlsSection = controlsSurface,
-                                lyricsLinesSection = lyricsLinesSurface,
+            val pageList = pages.pages
+            key(pageList) {
+                HorizontalPager(
+                    state = pages.pager,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // The back edges are the system's: a drag that starts there is Back, not a page.
+                        .respectSystemBackEdgesForHorizontalDrag()
+                        .testTag(PlayerPagesTags.Pager)
+                        // The three pages beside Player have no button of their own on Player (the menu has none at all): a screen reader gets
+                        // them as actions.
+                        .semantics {
+                            customActions = listOf(
+                                CustomAccessibilityAction(closeLabel) { actions.onCollapse(); true },
+                                CustomAccessibilityAction(optionsLabel) { pages.goTo(PlayerPage.MENU); true },
+                                CustomAccessibilityAction(lyricsLabel) { lyricsEntry.open(); true },
+                                CustomAccessibilityAction(detailsLabel) { pages.goTo(PlayerPage.DETAILS); true },
                             )
-                        } else {
-                            FullPlayerPortraitContent(
-                                paddingValues = paddingValues,
-                                albumCoverSection = coverSurface,
-                                songMetadataSection = trackInfoSurface,
-                                playerProgressSection = progressSurface,
-                                controlsSection = controlsSurface,
-                                lyricsLinesSection = lyricsLinesSurface,
-                            )
+                        },
+                    // lazy: a page is composed while any of it is on screen, and not before
+                    beyondViewportPageCount = 0,
+                    key = { index -> pageList.getOrNull(index)?.ordinal?.toString() ?: "page_$index" },
+                ) { index ->
+                    when (pageList.getOrNull(index)) {
+                        PlayerPage.MENU -> Box(Modifier.fillMaxSize().padding(top = topInset).testTag(PlayerPagesTags.Menu)) {
+                            pageSlots.menu(pages)
                         }
-                    }
 
-                    // The lyrics' own bar is at the foot of this page, and there is no "A continuación" strip under it: the queue's folded
-                    // strip belongs to Player (see [PlayerPageSignal]), so the page keeps clear of the navigation bar only.
-                    PlayerPage.LYRICS -> PlayerLyricsPage(
-                        entry = lyricsEntry,
-                        song = song,
-                        lyrics = state.lyrics,
-                        actions = actions,
-                        modifier = Modifier
-                            .padding(top = topInset, bottom = navigationBarBottomInset)
-                            .testTag(PlayerPagesTags.Lyrics),
-                    )
+                        PlayerPage.PLAYER -> Box(Modifier.fillMaxSize().testTag(PlayerPagesTags.Player)) {
+                            if (isLandscape) {
+                                FullPlayerLandscapeContent(
+                                    paddingValues = paddingValues,
+                                    albumCoverSection = coverSurface,
+                                    songMetadataSection = trackInfoSurface,
+                                    playerProgressSection = progressSurface,
+                                    controlsSection = controlsSurface,
+                                    lyricsLinesSection = lyricsLinesSurface,
+                                )
+                            } else {
+                                FullPlayerPortraitContent(
+                                    paddingValues = paddingValues,
+                                    albumCoverSection = coverSurface,
+                                    songMetadataSection = trackInfoSurface,
+                                    playerProgressSection = progressSurface,
+                                    controlsSection = controlsSurface,
+                                    lyricsLinesSection = lyricsLinesSurface,
+                                )
+                            }
+                        }
 
-                    PlayerPage.DETAILS -> Box(Modifier.fillMaxSize().padding(top = topInset).testTag(PlayerPagesTags.Details)) {
-                        pageSlots.details(pages)
+                        // The lyrics' own bar is at the foot of this page, and there is no "A continuación" strip under it: the queue's folded
+                        // strip belongs to Player (see [PlayerPageSignal]), so the page keeps clear of the navigation bar only.
+                        PlayerPage.LYRICS -> PlayerLyricsPage(
+                            entry = lyricsEntry,
+                            song = song,
+                            lyrics = state.lyrics,
+                            actions = actions,
+                            modifier = Modifier
+                                .padding(top = topInset, bottom = navigationBarBottomInset)
+                                .testTag(PlayerPagesTags.Lyrics),
+                        )
+
+                        PlayerPage.DETAILS -> Box(Modifier.fillMaxSize().padding(top = topInset).testTag(PlayerPagesTags.Details)) {
+                            pageSlots.details(pages)
+                        }
+
+                        null -> Unit
                     }
                 }
             }

@@ -2,8 +2,6 @@ package com.lostf1sh.pixelplayeross.presentation.components.scoped
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
@@ -178,11 +176,10 @@ internal fun rememberSheetThemeState(
  * Animates a [ColorScheme] transition using a single [Animatable]<Float> progress value
  * instead of 34 independent [animateColorAsState] calls.
  *
- * When [target] changes, a spring from 0→1 is run once, and the interpolated scheme is
- * derived from it. This reduces the number of running Springs from 34 → 1 and eliminates
- * the 34 concurrent [State] reads that were triggering recomposition on every animation frame.
+ * When [target] changes, one short transition interpolates all roles together. The fixed
+ * duration caps the number of frames in which the open sheet receives a new scheme.
  *
- * Every frame of that spring still builds a whole new [ColorScheme] and hands it to whoever reads
+ * Every animation frame builds a whole new [ColorScheme] and hands it to whoever reads
  * it, so a track change was 20-60 recompositions of the sheet (AUD-113). With [animate] false the
  * scheme settles on [target] at once: no frames, no interpolated copies, and the caller reads
  * nothing that changes while the cover's colours would have been crossfading.
@@ -207,7 +204,7 @@ internal fun rememberBatchAnimatedColorScheme(target: ColorScheme, animate: Bool
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = spring(stiffness = Spring.StiffnessLow)
+            animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
         )
     }
 

@@ -23,6 +23,11 @@ import kotlinx.serialization.json.Json
 internal class PlaybackSnapshotStore(private val json: Json) {
     private var lastItemsWritten: List<PlaybackQueueItemSnapshot>? = null
     private var lastOrderWritten: List<Int>? = null
+    private val readCacheLock = Any()
+    private var lastReadItemsRaw: String? = null
+    private var lastReadItems: List<PlaybackQueueItemSnapshot>? = null
+    private var lastReadOrderRaw: String? = null
+    private var lastReadOrder: List<Int>? = null
 
     /** How many times the queue items were encoded; for tests and diagnostics. */
     var itemsEncodes = 0
@@ -41,6 +46,12 @@ internal class PlaybackSnapshotStore(private val json: Json) {
             preferences.remove(ORDER_KEY)
             lastItemsWritten = null
             lastOrderWritten = null
+            synchronized(readCacheLock) {
+                lastReadItemsRaw = null
+                lastReadItems = null
+                lastReadOrderRaw = null
+                lastReadOrder = null
+            }
             return
         }
         // B-ux wrote the checkpoint here; it lives in PlaybackPositionStore now (AUD-113).
@@ -71,13 +82,33 @@ internal class PlaybackSnapshotStore(private val json: Json) {
         val cursorRaw = preferences[CURSOR_KEY]
         if (itemsRaw != null && cursorRaw != null) {
             return runCatching {
+                val orderRaw = preferences[ORDER_KEY]
+                val cachedItems = synchronized(readCacheLock) {
+                    if (itemsRaw == lastReadItemsRaw) lastReadItems else null
+                }
+                val items = cachedItems ?: json.decodeFromString<List<PlaybackQueueItemSnapshot>>(itemsRaw).also { decoded ->
+                    synchronized(readCacheLock) {
+                        lastReadItemsRaw = itemsRaw
+                        lastReadItems = decoded
+                    }
+                }
+                val order = if (orderRaw == null) {
+                    null
+                } else {
+                    val cachedOrder = synchronized(readCacheLock) {
+                        if (orderRaw == lastReadOrderRaw) lastReadOrder else null
+                    }
+                    cachedOrder ?: runCatching { json.decodeFromString<List<Int>>(orderRaw) }.getOrNull()?.also { decoded ->
+                        synchronized(readCacheLock) {
+                            lastReadOrderRaw = orderRaw
+                            lastReadOrder = decoded
+                        }
+                    }
+                }
                 json.decodeFromString<PlaybackQueueSnapshot>(cursorRaw)
                     .copy(
-                        items = json.decodeFromString<List<PlaybackQueueItemSnapshot>>(itemsRaw),
-                        // A queue saved before the order had its own key, or one with shuffle off, has none.
-                        shuffleOrder = preferences[ORDER_KEY]?.let {
-                            runCatching { json.decodeFromString<List<Int>>(it) }.getOrNull()
-                        },
+                        items = items,
+                        shuffleOrder = order,
                     )
             }.getOrNull()
         }

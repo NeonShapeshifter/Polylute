@@ -83,6 +83,7 @@ class B52MusicBrainzScanContractTest {
                 method.invoke(db.musicDao(), *values, continuation)
             }
             assertThat(tagged("taggedArtistId", "Track Artist")).isEqualTo(id)
+            assertThat(tagged("taggedArtistId", "TRACK ARTIST")).isEqualTo(id)
             assertThat(tagged("taggedArtistId", "Guest")).isNull()
             assertThat(tagged("taggedArtistId", "Album Artist")).isEqualTo(id)
             assertThat(tagged("taggedReleaseId", "Album", "Album Artist")).isEqualTo(id)

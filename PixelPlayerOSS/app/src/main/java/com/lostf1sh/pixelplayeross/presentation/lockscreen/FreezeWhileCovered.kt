@@ -163,6 +163,21 @@ class CoverSignal {
 
 /** Which wake-cycle states hold the app under the lock surface (B25-S4); pure, so it can be pinned. */
 object WakeCycleCover {
+    // Keep the early frame quiet through the measured 257 ms OEM handoff, with room for frame
+    // scheduling. An interactive window we already own must not stay blank for the unlock window.
+    internal const val HANDOFF_GRACE_MS = 700L
+
+    internal fun handoffRemainingMs(wokeAtMs: Long, nowMs: Long): Long =
+        (HANDOFF_GRACE_MS - (nowMs - wokeAtMs)).coerceAtLeast(0L)
+
+    internal fun shouldAbandonWaiting(
+        state: WakeCycleState,
+        wake: WakeKeyguardState,
+        wokeAtMs: Long,
+        nowMs: Long,
+    ): Boolean = state == WakeCycleState.WAITING_FOR_KEYGUARD &&
+        wake.screenInteractive && wake.windowFocused && handoffRemainingMs(wokeAtMs, nowMs) == 0L
+
     /**
      * @param hasSong whether there is a song **now** (the surface needs one to be drawn at all).
      */

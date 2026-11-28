@@ -116,6 +116,7 @@ class B42QueueRenderTest {
                     Box(Modifier.fillMaxSize()) {
                         B42Pages.Player(cover, bottomRoom = QueuePeekHeight + QueuePeekBottomGap)
                         QueueSurface(
+                            nextQueueItem = queuePreviewFixture(queue, 0),
                             composed = true, visible = state.showQueueSheet, playerViewModel = playerViewModel,
                             albumColorScheme = dapColorScheme(LocalDapAccent.current, LocalDapPalette.current),
                             queueScrimAlpha = 0f, queueSheetOffset = state.queueSheetOffset, queueHiddenOffsetPx = state.queueHiddenOffsetPx,

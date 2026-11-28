@@ -123,6 +123,28 @@ fun LibraryFavoritesTab(
     var lastHandledFavoriteSortKey by remember { mutableStateOf(sortOption.storageKey) }
     var pendingFavoriteSortScrollReset by remember { mutableStateOf(false) }
     var favoriteSortSawRefreshLoading by remember { mutableStateOf(false) }
+    var preSearchIndex by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var preSearchOffset by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var wasFiltering by remember { mutableStateOf(filtering) }
+    var pendingPreSearchRestore by remember { mutableStateOf(false) }
+    LaunchedEffect(filtering) {
+        if (!wasFiltering && filtering) {
+            preSearchIndex = listState.firstVisibleItemIndex
+            preSearchOffset = listState.firstVisibleItemScrollOffset
+            pendingPreSearchRestore = false
+            listState.scrollToItem(0)
+        } else if (wasFiltering && !filtering) {
+            pendingPreSearchRestore = true
+        }
+        wasFiltering = filtering
+    }
+    LaunchedEffect(pendingPreSearchRestore, favoriteSongs.itemCount) {
+        if (!pendingPreSearchRestore) return@LaunchedEffect
+        if (favoriteSongs.itemCount > preSearchIndex) {
+            listState.scrollToItem(preSearchIndex, preSearchOffset)
+            pendingPreSearchRestore = false
+        }
+    }
     // B24-Q2: read inside LocateCurrentSongEffects' effects, never in this body (see LibraryLocateCurrentSong.kt).
     val currentSongId = rememberCurrentSongIdState(playerViewModel)
     val lifecycleOwner = LocalLifecycleOwner.current

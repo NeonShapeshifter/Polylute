@@ -46,6 +46,7 @@ import com.lostf1sh.pixelplayeross.presentation.navigation.Screen
 import com.lostf1sh.pixelplayeross.presentation.screens.search.components.rememberSettledQuery
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerUiState
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerViewModel
+import com.lostf1sh.pixelplayeross.presentation.viewmodel.SearchResponse
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlaylistViewModel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.SEARCH_DEBOUNCE_MS
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.StablePlayerState
@@ -115,7 +116,7 @@ open class B33GenreSearchTest {
         SearchResultItem.ArtistItem(Artist(id = 92, name = "Bachata Brothers", songCount = 4)),
     )
 
-    private val uiState = MutableStateFlow(PlayerUiState(searchResults = ordinary, selectedSearchFilter = SearchFilterType.ALL))
+    private val uiState = MutableStateFlow(PlayerUiState(selectedSearchFilter = SearchFilterType.ALL))
     private val genres = MutableStateFlow<ImmutableList<Genre>>(allGenres.toImmutableList())
     private val loads = mutableListOf<String>()
     private var navController: NavHostController? = null
@@ -130,6 +131,11 @@ open class B33GenreSearchTest {
         every { it.navBarCompactMode } returns MutableStateFlow(false)
         every { it.searchNavDoubleTapEvents } returns MutableSharedFlow<Unit>()
         every { it.searchQuery } returns initialQuery
+        every { it.performSearch(any()) } answers {
+            uiState.value = uiState.value.copy(
+                searchResponse = SearchResponse(firstArg<String>().trim(), uiState.value.selectedSearchFilter, ordinary)
+            )
+        }
         every { it.observeSongs(any()) } returns flowOf(emptyList())
         every { it.updateSearchFilter(any()) } answers { uiState.value = uiState.value.copy(selectedSearchFilter = firstArg()) }
         coEvery { it.songsOfGenreOnce(any()) } coAnswers {

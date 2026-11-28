@@ -77,7 +77,7 @@ class LibraryFileScanner(
         val timeoutMs = (SCAN_BASE_MS + SCAN_PER_FILE_MS * toAsk.size).coerceAtMost(SCAN_MAX_MS)
         val declined = scan(toAsk.map { it.path }, timeoutMs)
         // declined by Android, or a row it had without a duration: asked once, and remembered until the file changes
-        toAsk.filter { it.path in declined || it.why == LibraryFileWalk.Why.INCOMPLETE }.forEach(memory::decline)
+        memory.declineAll(toAsk.filter { it.path in declined || it.why == LibraryFileWalk.Why.INCOMPLETE })
         Timber.tag(TAG).i("Asked Android to index %d file(s); it declined %d", toAsk.size, declined.size)
         return Report(Outcome.ASKED, walk, asked = toAsk.size, declined = declined.size, millis = now() - started)
     }
@@ -88,6 +88,7 @@ class LibraryFileScanner(
         fun noteWalk(atMs: Long)
         fun declined(candidate: LibraryFileWalk.Candidate): Boolean
         fun decline(candidate: LibraryFileWalk.Candidate)
+        fun declineAll(candidates: List<LibraryFileWalk.Candidate>) = candidates.forEach(::decline)
 
         /** Where a walk stopped at a limit (for the folders named by [signature]), or null to start from the folders. */
         fun resumePoint(signature: String): List<String>? = null
@@ -118,9 +119,23 @@ class LibraryFileScanner(
                     private fun value(c: LibraryFileWalk.Candidate) = "${c.size}|${c.modifiedMs}"
                     override fun declined(candidate: LibraryFileWalk.Candidate): Boolean = prefs.getString(key(candidate), null) == value(candidate)
                     override fun decline(candidate: LibraryFileWalk.Candidate) {
+                        declineAll(listOf(candidate))
+                    }
+
+                    override fun declineAll(candidates: List<LibraryFileWalk.Candidate>) {
+                        if (candidates.isEmpty()) return
                         // bounded: a phone full of files the scanner declines does not grow this without end
-                        if (prefs.all.size > MAX_DECLINED) prefs.edit { prefs.all.keys.filter { it.startsWith("d:") }.take(MAX_DECLINED / 2).forEach(::remove) }
-                        prefs.edit { putString(key(candidate), value(candidate)) }
+                        val existingAll = prefs.all
+                        val prunedKeys = if (existingAll.size + candidates.size > MAX_DECLINED) {
+                            existingAll.keys.filter { it.startsWith("d:") }.take(MAX_DECLINED / 2)
+                        } else {
+                            emptyList()
+                        }
+                        val batch = if (candidates.size > MAX_DECLINED) candidates.takeLast(MAX_DECLINED) else candidates
+                        prefs.edit {
+                            prunedKeys.forEach(::remove)
+                            batch.forEach { putString(key(it), value(it)) }
+                        }
                     }
                 }
             }

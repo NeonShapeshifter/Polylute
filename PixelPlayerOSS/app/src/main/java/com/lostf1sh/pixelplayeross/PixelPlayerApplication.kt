@@ -89,6 +89,12 @@ class PixelPlayerApplication : Application(), ImageLoaderFactory, Configuration.
     lateinit var brokenLyricsCleanup: dagger.Lazy<com.lostf1sh.pixelplayeross.data.startup.BrokenLyricsCleanup>
 
     @Inject
+    lateinit var importedHistoryStore: dagger.Lazy<com.lostf1sh.pixelplayeross.data.historyimport.ImportedHistoryStore>
+
+    @Inject
+    lateinit var lyricsRepository: dagger.Lazy<com.lostf1sh.pixelplayeross.data.repository.LyricsRepository>
+
+    @Inject
     lateinit var orphanedIdentityRepair: dagger.Lazy<com.lostf1sh.pixelplayeross.data.identity.OrphanedIdentityRepair>
 
     @Inject
@@ -219,6 +225,9 @@ class PixelPlayerApplication : Application(), ImageLoaderFactory, Configuration.
         ) {
             artistImageRepository.get().clearCache()
             MediaMetadataRetrieverPool.clear()
+            importedHistoryStore.get().trimMemory(level)
+            com.lostf1sh.pixelplayeross.utils.MultiLangRomanizer.trimMemory(level)
+            lyricsRepository.get().trimMemory(level)
         }
 
         libraryStateHolder.get().trimMemory(level)

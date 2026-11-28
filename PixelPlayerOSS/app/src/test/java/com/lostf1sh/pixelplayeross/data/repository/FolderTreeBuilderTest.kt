@@ -83,6 +83,27 @@ class FolderTreeBuilderTest {
         assertThat(roots).containsExactly("/mnt/media_rw/1234-5678")
     }
 
+    @Test
+    fun buildFolderTreeForRoots_sortsMultiDiscTracksAndFoldersCaseInsensitively() {
+        val rows = listOf(
+            FolderSongRow(id = 1L, parentDirectoryPath = "/storage/emulated/0/Music/beta/", title = "Track B", albumArtUriString = null, trackNumber = 2, discNumber = 1),
+            FolderSongRow(id = 2L, parentDirectoryPath = "/storage/emulated/0/Music/Alpha", title = "Disc 2 First", albumArtUriString = null, trackNumber = 1, discNumber = 2),
+            FolderSongRow(id = 3L, parentDirectoryPath = "/storage/emulated/0/Music/Alpha/", title = "Disc 1 Second", albumArtUriString = null, trackNumber = 2, discNumber = 1),
+            FolderSongRow(id = 4L, parentDirectoryPath = "/storage/emulated/0/Music/Alpha", title = "Disc 1 First", albumArtUriString = null, trackNumber = 1, discNumber = 1),
+        )
+
+        val folders = builder.buildFolderTreeForRoots(
+            folderSongs = rows,
+            selectedRootPaths = setOf("/storage/emulated/0/Music/")
+        )
+
+        assertThat(folders.map { it.name }).containsExactly("Alpha", "beta").inOrder()
+        assertThat(folders[0].songs.map { it.title })
+            .containsExactly("Disc 1 First", "Disc 1 Second", "Disc 2 First")
+            .inOrder()
+        assertThat(folders[1].songs.map { it.title }).containsExactly("Track B")
+    }
+
     private fun folderSong(
         id: Long = 1L,
         parentDirectoryPath: String,

@@ -18,6 +18,13 @@ import javax.inject.Singleton
 @Singleton
 class FolderTreeBuilder @Inject constructor() {
 
+    private companion object {
+        val FOLDER_SONG_ORDER: Comparator<Song> =
+            LibraryRepairPolicy.albumOrder<Song>({ it.discNumber }, { it.trackNumber }, { it.title })
+        val FOLDER_NAME_ORDER: Comparator<MusicFolder> =
+            Comparator { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
+    }
+
     fun buildFolderTree(
         folderSongs: List<FolderSongRow>,
         allowedDirs: Set<String>,
@@ -46,14 +53,16 @@ class FolderTreeBuilder @Inject constructor() {
             ?.path
             ?.path
             ?: Environment.getExternalStorageDirectory().path
+        val normalizedInternalRoot = normalizePath(internalStorageRoot)
         val removableStorageRoots = storages
             .filter { it.storageType != StorageType.INTERNAL }
             .map { it.path.path }
             .toSet()
         val sdStorageRoot = StorageUtils.getSdCardStorage(context)?.path?.path
+        val knownRemovableRoots = if (sdStorageRoot != null) removableStorageRoots + sdStorageRoot else removableStorageRoots
 
-        val inferred = inferRemovableStorageRoots(filteredSongs, internalStorageRoot, removableStorageRoots)
-        val hasInternalSongs = filteredSongs.any { isPathAtOrUnder(normalizePath(it.parentDirectoryPath), normalizePath(internalStorageRoot)) }
+        val inferred = inferRemovableStorageRoots(filteredSongs, normalizedInternalRoot, knownRemovableRoots)
+        val hasInternalSongs = filteredSongs.any { isPathAtOrUnder(normalizePath(it.parentDirectoryPath), normalizedInternalRoot) }
         val effectiveSource = when {
             folderSource == FolderSource.SD_CARD && inferred.isNotEmpty() -> FolderSource.SD_CARD
             hasInternalSongs -> FolderSource.INTERNAL
@@ -63,19 +72,15 @@ class FolderTreeBuilder @Inject constructor() {
         val selectedRootPaths = when (effectiveSource) {
             FolderSource.INTERNAL -> setOf(internalStorageRoot)
             FolderSource.SD_CARD -> buildSet {
-                sdStorageRoot?.let(::add)
-                addAll(removableStorageRoots)
-                addAll(
-                    inferRemovableStorageRoots(
-                        folderSongs = filteredSongs,
-                        internalStorageRoot = internalStorageRoot,
-                        knownRemovableRoots = removableStorageRoots + listOfNotNull(sdStorageRoot)
-                    )
-                )
+                addAll(knownRemovableRoots)
+                addAll(inferred)
             }
         }
 
-        val availableRoots = selectedRootPaths.filter { root -> filteredSongs.any { isPathAtOrUnder(normalizePath(it.parentDirectoryPath), root) } }.sorted()
+        val availableRoots = selectedRootPaths.filter { root ->
+            val normalizedRoot = normalizePath(root)
+            filteredSongs.any { isPathAtOrUnder(normalizePath(it.parentDirectoryPath), normalizedRoot) }
+        }.sorted()
         val selectedRoot = preferredRootPath.takeIf { it in availableRoots } ?: availableRoots.firstOrNull()
         return buildCompactTree(filteredSongs, setOfNotNull(selectedRoot), allowedDirs)
     }
@@ -97,7 +102,7 @@ class FolderTreeBuilder @Inject constructor() {
         return distinctRoots.flatMap { root ->
             val tree = buildFolderTreeForRoot(songs, root, includeRoot = true)
             tree.map { compact(it, root) }
-        }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
+        }.sortedWith(FOLDER_NAME_ORDER)
     }
 
     private fun compact(folder: MusicFolder, root: String): MusicFolder {
@@ -129,7 +134,7 @@ class FolderTreeBuilder @Inject constructor() {
                 )
             }
             .filter { it.totalSongCount > 0 }
-            .sortedBy { it.name.lowercase() }
+            .sortedWith(FOLDER_NAME_ORDER)
     }
 
     private fun buildFolderTreeForRoot(
@@ -138,47 +143,47 @@ class FolderTreeBuilder @Inject constructor() {
         includeRoot: Boolean = false
     ): List<MusicFolder> {
         val normalizedSelectedRoot = normalizePath(selectedRootPath)
-
-        val songsToProcess = folderSongs.filter { song ->
-            isPathAtOrUnder(
-                path = normalizePath(song.parentDirectoryPath),
-                root = normalizedSelectedRoot
-            )
-        }
-
-        if (songsToProcess.isEmpty()) return emptyList()
-        
         val folderMap = mutableMapOf<String, TempFolder>()
-        val rootFolder = getOrCreateTempFolder(normalizedSelectedRoot, folderMap, getNameFromPath(normalizedSelectedRoot))
+        var rootFolder: TempFolder? = null
+        val rootLength = normalizedSelectedRoot.length
 
-        for (song in songsToProcess) {
+        for (song in folderSongs) {
             val parentPath = normalizePath(song.parentDirectoryPath)
-            if (parentPath.isBlank()) continue
+            if (parentPath.isBlank() || !isPathAtOrUnder(parentPath, normalizedSelectedRoot)) continue
 
-            val folder = getOrCreateTempFolder(parentPath, folderMap, getNameFromPath(parentPath))
-            folder.songs.add(song.toFolderStubSong())
-            
+            if (rootFolder == null) {
+                rootFolder = getOrCreateTempFolder(normalizedSelectedRoot, folderMap)
+            }
+
+            val folder = getOrCreateTempFolder(parentPath, folderMap)
+            folder.songs.add(song.toFolderStubSong(parentPath))
+
             var currentPath = parentPath
-            while (currentPath.length > normalizedSelectedRoot.length && isPathAtOrUnder(currentPath, normalizedSelectedRoot)) {
+            while (currentPath.length > rootLength) {
                 val parentOfCurrent = getParentPath(currentPath) ?: break
-                
-                if (!isPathAtOrUnder(parentOfCurrent, normalizedSelectedRoot)) break
-                
-                val parentFolder = getOrCreateTempFolder(parentOfCurrent, folderMap, getNameFromPath(parentOfCurrent))
+                if (parentOfCurrent.length < rootLength ||
+                    (parentOfCurrent.length == rootLength && parentOfCurrent != normalizedSelectedRoot)
+                ) {
+                    break
+                }
+
+                val parentFolder = getOrCreateTempFolder(parentOfCurrent, folderMap)
                 val added = parentFolder.subFolderPaths.add(currentPath)
-                
-                if (!added) break 
-                
+
+                if (!added) break
+
                 currentPath = parentOfCurrent
             }
         }
-        
-        if (includeRoot) return listOfNotNull(buildImmutableFolder(rootFolder.path, folderMap)).filter { it.totalSongCount > 0 }
 
-        return rootFolder.subFolderPaths
+        val resolvedRoot = rootFolder ?: return emptyList()
+
+        if (includeRoot) return listOfNotNull(buildImmutableFolder(resolvedRoot.path, folderMap)).filter { it.totalSongCount > 0 }
+
+        return resolvedRoot.subFolderPaths
             .mapNotNull { path -> buildImmutableFolder(path, folderMap) }
             .filter { it.totalSongCount > 0 }
-            .sortedBy { it.name.lowercase() }
+            .sortedWith(FOLDER_NAME_ORDER)
     }
 
     internal fun inferRemovableStorageRoots(
@@ -189,16 +194,16 @@ class FolderTreeBuilder @Inject constructor() {
         val normalizedInternalRoot = normalizePath(internalStorageRoot)
         val normalizedKnownRemovableRoots = normalizeRootPaths(knownRemovableRoots)
 
-        return folderSongs.mapNotNull { song ->
+        return folderSongs.mapNotNullTo(LinkedHashSet()) { song ->
             val parentPath = normalizePath(song.parentDirectoryPath)
             if (parentPath.isBlank() || isPathAtOrUnder(parentPath, normalizedInternalRoot)) {
-                return@mapNotNull null
+                return@mapNotNullTo null
             }
 
             normalizedKnownRemovableRoots.firstOrNull { root ->
                 isPathAtOrUnder(parentPath, root)
             } ?: inferStorageRootFromPath(parentPath)
-        }.toSet()
+        }
     }
 
     private fun inferStorageRootFromPath(path: String): String? {
@@ -234,32 +239,29 @@ class FolderTreeBuilder @Inject constructor() {
     }
 
     private fun isPathAtOrUnder(path: String, root: String): Boolean {
-        if (path == root) return true
-        return path.startsWith("$root/")
+        if (path.length == root.length) return path == root
+        if (path.length < root.length) return false
+        return path[root.length] == '/' && path.startsWith(root)
     }
 
-    private fun getOrCreateTempFolder(path: String, map: MutableMap<String, TempFolder>, name: String): TempFolder {
-        return map.getOrPut(path) {
-            TempFolder(path, name)
-        }
+    private fun getOrCreateTempFolder(path: String, map: MutableMap<String, TempFolder>): TempFolder {
+        return map[path] ?: TempFolder(path, getNameFromPath(path)).also { map[path] = it }
     }
 
     private fun buildImmutableFolder(path: String, map: Map<String, TempFolder>): MusicFolder? {
         val temp = map[path] ?: return null
-        
+
         val subFolders = temp.subFolderPaths
             .mapNotNull { subPath -> buildImmutableFolder(subPath, map) }
-            .sortedBy { it.name.lowercase() }
+            .sortedWith(FOLDER_NAME_ORDER)
             .toImmutableList()
-            
+
         return MusicFolder(
             path = temp.path,
             name = temp.name,
             songs = temp.songs
                 // Disc, then track (FIX-3): a folder holding a multi-disc album would interleave.
-                .sortedWith(
-                    LibraryRepairPolicy.albumOrder<Song>({ it.discNumber }, { it.trackNumber }, { it.title })
-                )
+                .sortedWith(FOLDER_SONG_ORDER)
                 .toImmutableList(),
             subFolders = subFolders
         )
@@ -281,8 +283,7 @@ class FolderTreeBuilder @Inject constructor() {
         return if (path.endsWith("/")) path.dropLast(1) else path
     }
 
-    private fun FolderSongRow.toFolderStubSong(): Song {
-        val parentPath = normalizePath(parentDirectoryPath)
+    private fun FolderSongRow.toFolderStubSong(parentPath: String = normalizePath(parentDirectoryPath)): Song {
         val resolvedPath = filePath.takeIf { it.isNotBlank() }
             ?: if (parentPath.isBlank()) title else "$parentPath/$title"
         val resolvedAlbumArtUri = when {

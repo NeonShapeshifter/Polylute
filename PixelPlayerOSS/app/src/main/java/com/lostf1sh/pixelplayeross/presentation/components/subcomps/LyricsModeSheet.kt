@@ -47,18 +47,16 @@ import com.lostf1sh.pixelplayeross.ui.ds.LocalDapAccent
 internal fun lyricsModeLabel(mode: LyricsMode): Int = when (mode) {
     LyricsMode.OVER_COVER -> R.string.lyrics_mode_over_cover
     LyricsMode.FULL_PAGE -> R.string.lyrics_mode_full_page
-    LyricsMode.OFF -> R.string.lyrics_mode_off
 }
 
 @StringRes
 private fun lyricsModeHint(mode: LyricsMode): Int = when (mode) {
     LyricsMode.OVER_COVER -> R.string.lyrics_mode_over_cover_hint
     LyricsMode.FULL_PAGE -> R.string.lyrics_mode_full_page_hint
-    LyricsMode.OFF -> R.string.lyrics_mode_off_hint
 }
 
 /**
- * B56 phase 3.4 (#24): the small sheet behind a long press on the player's lyrics button. The three ways the lyrics can show, one choice, taken at once
+ * B56 phase 3.4 (#24), updated in B80: the small sheet behind a long press on the player's lyrics button. The two ways the lyrics can show, one choice, taken at once
  * ([onSelect] closes the sheet). Built from `ui/ds` rows: a name, what it does, a check on the one in use.
  */
 @OptIn(ExperimentalMaterial3Api::class)

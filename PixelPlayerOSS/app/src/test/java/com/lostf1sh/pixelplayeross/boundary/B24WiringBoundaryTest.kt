@@ -72,10 +72,10 @@ class B24WiringBoundaryTest {
     fun `there is one definition of the Songs list and one of the Liked list, and every play and shuffle of them asks it`() {
         assertThat(viewModel.split("musicRepository.getSongIdsSorted(").size - 1).isEqualTo(1)
         assertThat(viewModel.split("musicRepository.getFavoriteSongIdsSorted(").size - 1).isEqualTo(1)
-        val library = expression(viewModel, "private suspend fun songIdsInLibraryOrder()")
+        val library = expression(viewModel, "private suspend fun songIdsInLibraryOrder(")
         assertThat(library).contains("libraryStateHolder.currentSongSortOption.value")
         assertThat(library).contains("libraryStateHolder.currentStorageFilter.value")
-        val liked = expression(viewModel, "private suspend fun songIdsInLikedOrder()")
+        val liked = expression(viewModel, "private suspend fun songIdsInLikedOrder(")
         assertThat(liked).contains("libraryStateHolder.currentFavoriteSortOption.value")
         assertThat(liked).contains("libraryStateHolder.currentStorageFilter.value")
         // a tap on a row, Play from the top, the locate button and the selection all use them too

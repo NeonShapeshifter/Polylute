@@ -24,7 +24,7 @@ class QueueStateHolder @Inject constructor() {
      * Set original queue order (for updates during playback).
      */
     fun setOriginalQueueOrder(queue: List<Song>) {
-        _originalQueueOrder = queue.toList()
+        _originalQueueOrder = if (queue is kotlinx.collections.immutable.ImmutableList<Song>) queue else queue.toList()
     }
 
     /**

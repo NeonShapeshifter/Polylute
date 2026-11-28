@@ -107,11 +107,14 @@ class ThemeStateHolderStaleResultTest {
         launch { holder.extractAndGenerateColorScheme(uri("content://b"), "content://b") }
         advanceUntilIdle()
         assertThat(holder.currentAlbumArtColorSchemePair.value).isEqualTo(paletteA)
+        assertThat(holder.currentCoverArtUri.value).isEqualTo("content://b")
+        assertThat(holder.currentAlbumArtUri.value).isEqualTo("content://a")
 
         // the next song has no cover at all: the colour goes, and B's palette arriving late does not bring it back
         launch { holder.extractAndGenerateColorScheme(null, null) }
         advanceUntilIdle()
         assertThat(holder.currentAlbumArtColorSchemePair.value).isNull()
+        assertThat(holder.currentCoverArtUri.value).isNull()
         gateB.complete(pair(0xFF445566.toInt()))
         advanceUntilIdle()
         assertThat(holder.currentAlbumArtColorSchemePair.value).isNull()

@@ -107,6 +107,7 @@ class B42Fix1UpNextTest {
     private val timerMinutes = mutableStateOf<Int?>(null)
     private val playCount = mutableStateOf(0f)
     private val endOfTrackTimer = mutableStateOf(false)
+    private val nextQueueItem = MutableStateFlow<androidx.media3.common.MediaItem?>(null)
 
     private val playerViewModel = mockk<PlayerViewModel>(relaxed = true).also {
         every { it.playerUiState } returns MutableStateFlow(PlayerUiState())
@@ -145,8 +146,19 @@ class B42Fix1UpNextTest {
      * The full player and the queue sheet, wired as `UnifiedPlayerSheetV2` wires them: the sheet's state holder and its one controller, the
      * player's queue swipe handing its three calls to that controller, the strip (drawn by the sheet) opening it.
      */
-    private fun show(songs: ImmutableList<Song> = queue, index: Int = 0, strip: Boolean = true, repeat: Int = Player.REPEAT_MODE_OFF) {
-        val playing = songs[index]
+    private fun show(
+        songs: ImmutableList<Song> = queue,
+        index: Int = 0,
+        strip: Boolean = true,
+        repeat: Int = Player.REPEAT_MODE_OFF,
+        playing: Song = songs[index],
+        next: Song? = songs.getOrNull(index + 1) ?: songs.firstOrNull().takeIf { repeat == Player.REPEAT_MODE_ALL },
+    ) {
+        nextQueueItem.value = next?.let {
+            androidx.media3.common.MediaItem.Builder().setMediaId(it.id)
+                .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(it.title).build())
+                .build()
+        }
         compose.setContent {
             val density = LocalDensity.current
             val screenHeightPx = LocalWindowInfo.current.containerSize.height.toFloat()
@@ -172,6 +184,7 @@ class B42Fix1UpNextTest {
                 CompositionLocalProvider(LocalPlayerPageSignal provides pageSignal) {
                 CompositionLocalProvider(LocalMaterialTheme provides darkColorScheme()) { FullPlayerScreen(uiState(songs, index, repeat), actions) }
                 QueueSurface(
+                    nextQueueItem = nextQueueItem,
                     composed = true, visible = state.showQueueSheet, playerViewModel = playerViewModel, albumColorScheme = darkColorScheme(),
                     queueScrimAlpha = 0f, queueSheetOffset = state.queueSheetOffset, queueHiddenOffsetPx = state.queueHiddenOffsetPx,
                     queueSheetHeightPx = state.queueSheetHeightPx, onQueueSheetHeightPxChange = state.onQueueSheetHeightPxChange,
@@ -203,6 +216,12 @@ class B42Fix1UpNextTest {
 
     private fun spoken(next: Song?) = listOfNotNull(s(R.string.queue_title_next), next?.title).joinToString(", ")
     private fun strip(next: Song? = second) = compose.onNode(hasContentDescription(spoken(next)))
+
+    @Test
+    fun `the folded queue shows the next player item before it appears in the displayed queue`() {
+        show(songs = persistentListOf(first), next = third)
+        strip(third).assertExists()
+    }
     private val stripBounds get() = strip().fetchSemanticsNode().boundsInRoot
     private val controlsBounds get() = compose.onNodeWithContentDescription(s(R.string.cd_play)).fetchSemanticsNode().boundsInRoot
     private val seekBar get() = compose.onNode(

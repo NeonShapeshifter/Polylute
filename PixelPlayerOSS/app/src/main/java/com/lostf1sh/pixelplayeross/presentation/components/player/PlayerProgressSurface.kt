@@ -130,6 +130,12 @@ private fun PlayerProgressBarSection(
     val isVisible by remember(expansionFractionProvider) {
         derivedStateOf { expansionFractionProvider() > 0.01f }
     }
+    val shouldDelay = loadingTweaks?.let { it.delayAll || it.delayProgressBar } ?: false
+    if (!isVisible && !shouldDelay) {
+        Box(modifier = modifier.fillMaxWidth().heightIn(min = 70.dp))
+        return
+    }
+
     val isExpanded by remember(currentSheetState, expansionFractionProvider) {
         derivedStateOf {
             currentSheetState == PlayerSheetState.EXPANDED && expansionFractionProvider() >= 0.995f
@@ -182,14 +188,16 @@ private fun PlayerProgressBarSection(
     var seekAnchorFraction by remember { mutableFloatStateOf(-1f) }
     var lastSeekFinishedTime by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(songId) {
+    LaunchedEffect(songId, isVisible) {
+        if (!isVisible) return@LaunchedEffect
         sliderDragValue = null
         targetSeekFraction = -1f
         seekAnchorFraction = -1f
         lastSeekFinishedTime = 0L
     }
 
-    LaunchedEffect(songId) {
+    LaunchedEffect(songId, isVisible) {
+        if (!isVisible) return@LaunchedEffect
         snapshotFlow { smoothProgressState.value }.collect { progress ->
             if (sliderDragValue != null) return@collect
             val target = targetSeekFraction
@@ -223,8 +231,6 @@ private fun PlayerProgressBarSection(
              (progress * durationForCalc).roundToLong().coerceIn(0L, displayDurationValue)
         }
     }
-
-    val shouldDelay = loadingTweaks?.let { it.delayAll || it.delayProgressBar } ?: false
 
     val placeholderColor = LocalMaterialTheme.current.onPrimaryContainer.copy(alpha = 0.25f)
     val placeholderOnColor = LocalMaterialTheme.current.onPrimaryContainer.copy(alpha = 0.2f)

@@ -257,4 +257,46 @@ class FullPlayerRenderTest {
             })
         }
     }
+
+    @Test
+    fun `collapsed progress surface skips DelayedContent and slider composition until expanded`() {
+        var expanded by mutableStateOf(false)
+        var currentSong by mutableStateOf(song("1", "First song"))
+        val counter = RecompositionCounter()
+        Composer.setTracer(counter)
+        try {
+            compose.setContent {
+                val base = uiState(currentSong)
+                val collapsedState = base.copy(
+                    env = base.env.copy(
+                        currentSheetState = if (expanded) PlayerSheetState.EXPANDED else PlayerSheetState.COLLAPSED,
+                        expansionFractionProvider = { if (expanded) 1f else 0f },
+                    )
+                )
+                CompositionLocalProvider(LocalMaterialTheme provides darkColorScheme()) {
+                    PlayerProgressSurface(collapsedState.progress, collapsedState.env, NoActions())
+                }
+            }
+            compose.waitForIdle()
+            assertEquals(counter.runs.toString(), 0, counter.count("DelayedContent"))
+            assertEquals(counter.runs.toString(), 0, counter.count("EfficientSlider"))
+
+            counter.runs.clear()
+            currentSong = song("2", "Second song")
+            compose.waitForIdle()
+            assertEquals(counter.runs.toString(), 0, counter.count("DelayedContent"))
+            assertEquals(counter.runs.toString(), 0, counter.count("EfficientSlider"))
+
+            expanded = true
+            compose.waitForIdle()
+            assertTrue(counter.runs.toString(), counter.count("DelayedContent") >= 1)
+            assertTrue(counter.runs.toString(), counter.count("EfficientSlider") >= 1)
+        } finally {
+            Composer.setTracer(object : CompositionTracer {
+                override fun isTraceInProgress() = false
+                override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {}
+                override fun traceEventEnd() {}
+            })
+        }
+    }
 }

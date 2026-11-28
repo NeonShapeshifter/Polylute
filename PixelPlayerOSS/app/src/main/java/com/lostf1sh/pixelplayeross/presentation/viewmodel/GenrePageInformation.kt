@@ -5,6 +5,7 @@ import com.lostf1sh.pixelplayeross.data.musicinfo.MusicInfoRepository
 import com.lostf1sh.pixelplayeross.data.preferences.UserPreferencesRepository
 import com.lostf1sh.pixelplayeross.data.repository.ArtistImageRepository
 import com.lostf1sh.pixelplayeross.di.AppScope
+import com.lostf1sh.pixelplayeross.utils.SingleFlight
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
