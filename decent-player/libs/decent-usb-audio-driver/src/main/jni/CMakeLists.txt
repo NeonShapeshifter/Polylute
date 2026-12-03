@@ -3,6 +3,13 @@ project("decent_usb_audio" C CXX)
 
 set(CMAKE_CXX_STANDARD 11)
 
+# Make source locations independent of the checkout, build directory, and NDK installation.
+add_compile_options(
+    "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=."
+    "-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=."
+    "-ffile-prefix-map=${ANDROID_NDK}=ndk"
+)
+
 # USB output and its transport helpers.
 add_library(decent_usb_audio SHARED
     usb-audio-output.cpp

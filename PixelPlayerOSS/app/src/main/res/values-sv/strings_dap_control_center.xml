@@ -6,12 +6,7 @@
     <string name="dap_brightness_title">Ljusstyrka</string>
     <string name="dap_battery_title">Batteri</string>
     <string name="dap_battery_charging">Laddar</string>
-    <string name="dap_battery_not_charging">Laddas inte</string>
-    <string name="dap_battery_plug_ac">Nätström</string>
-    <string name="dap_battery_plug_usb">USB-ström</string>
-    <string name="dap_battery_plug_wireless">Trådlös laddning</string>
-    <string name="dap_battery_plug_other">Extern ström</string>
-    <string name="dap_battery_plug_none">På batteri</string>
+    <string name="dap_battery_readout_charging_description">%1$s %2$s, %3$s</string>
     <string name="dap_output_usb_direct">USB Direct</string>
     <string name="dap_output_bluetooth">Bluetooth</string>
     <string name="dap_output_android_usb">Android USB-ljud</string>

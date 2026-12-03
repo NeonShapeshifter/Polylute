@@ -102,6 +102,9 @@ fun DapLockScreenHost(
      */
     cover: CoverSignal? = null,
     systemKeyguardSuppressed: () -> Boolean = { false },
+    outputDetails: String? = null,
+    /** The battery is being charged: a bolt shows before the percent. */
+    batteryCharging: Boolean = false,
 ) {
     val context = LocalContext.current
     val song = state.currentSong
@@ -385,8 +388,10 @@ fun DapLockScreenHost(
             onToggleShuffle = onToggleShuffle,
             onToggleRepeat = onToggleRepeat,
             outputLine = outputLine,
+            outputDetails = outputDetails,
             outputUntouched = outputUntouched,
             batteryPercent = batteryPercent,
+            batteryCharging = batteryCharging,
             onRevealingChange = onRevealingChange,
             onDismiss = {
                 abandon("dismissed")

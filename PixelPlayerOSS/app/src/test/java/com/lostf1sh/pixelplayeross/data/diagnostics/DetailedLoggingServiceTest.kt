@@ -47,9 +47,18 @@ class DetailedLoggingServiceTest {
         return listOf(RotatingLogFile.OLDER, RotatingLogFile.CURRENT).map { File(dir, it) }.filter { it.isFile }.joinToString("") { it.readText() }
     }
 
-    private fun drain(l: DetailedLogging) {
-        // the share path drains what is queued; the tests use it as the way to see the file
-        l.shareIntent()
+    /**
+     * The share path drains what is queued, and the tests use it as the way to see the file. The logger's own thread may be holding a batch
+     * it has taken from the queue and not yet appended (B84: under load that left the file empty for the assertion that followed), so this
+     * waits for every line the test expects to be in the file (a later batch can reach the file before an earlier one that the thread still holds) rather than trusting one drain.
+     */
+    private fun drain(l: DetailedLogging, vararg until: String) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (true) {
+            l.shareIntent()
+            if (fileText().let { text -> until.all { it in text } } || System.nanoTime() > deadline) return
+            Thread.sleep(5)
+        }
     }
 
     @Test
@@ -72,7 +81,7 @@ class DetailedLoggingServiceTest {
         Timber.tag("DAC_HID").i("RX GET_EQ ok for ale@example.com")
         Timber.tag("QueueLoad").i("Shuffle \"Mis favoritas\": 120 songs")
         Timber.tag("LyricsRepository").w("no lyrics for Porque Ahora")
-        drain(l)
+        drain(l, "DETAILED LOG START", "I/DAC_HID: RX GET_EQ ok for <email>", "W/LyricsRepository: (text withheld")
         val text = fileText()
         assertThat(text).contains("DETAILED LOG START")
         assertThat(text).contains("I/DAC_HID: RX GET_EQ ok for <email>")
@@ -88,7 +97,7 @@ class DetailedLoggingServiceTest {
         l.enable()
         l.disable()
         Timber.tag("DAC_HID").i("after the end")
-        drain(l)
+        drain(l, "DETAILED LOG END (switched off)")
         assertThat(l.state.value.on).isFalse()
         val text = fileText()
         assertThat(text).contains("DETAILED LOG END (switched off)")
@@ -105,7 +114,7 @@ class DetailedLoggingServiceTest {
         l.setIncludeEverything(true)
         assertThat(l.state.value.includeEverything).isTrue()
         Timber.tag("QueueLoad").i("Shuffle \"Mis favoritas\"")
-        drain(l)
+        drain(l, "Shuffle \"Mis favoritas\"")
         assertThat(fileText()).contains("Shuffle \"Mis favoritas\"")
         l.disable()
         l.enable()
@@ -122,7 +131,7 @@ class DetailedLoggingServiceTest {
         assertThat(second.state.value.on).isTrue()
         assertThat(second.state.value.untilMs).isEqualTo(until)
         assertThat(second.state.value.includeEverything).isTrue()
-        drain(second)
+        drain(second, "DETAILED LOG RESUMED")
         assertThat(fileText()).contains("DETAILED LOG RESUMED")
     }
 
@@ -152,6 +161,7 @@ class DetailedLoggingServiceTest {
         Timber.plant(l.tree)
         l.enable()
         Timber.tag("SafetyVolume").i("ceiling step 12")
+        drain(l, "DETAILED LOG START", "ceiling step 12")
         val chooser = l.shareIntent()!!
         assertThat(chooser.action).isEqualTo(Intent.ACTION_CHOOSER)
         val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
@@ -170,9 +180,10 @@ class DetailedLoggingServiceTest {
         Timber.plant(l.tree)
         l.enable()
         Timber.tag("SafetyVolume").i("ceiling step 12")
-        l.shareIntent()
+        drain(l, "DETAILED LOG START", "ceiling step 12")
         l.disable()
         assertThat(l.state.value.sizeBytes).isGreaterThan(0L)
+        drain(l, "DETAILED LOG END")
         l.delete()
         assertThat(l.state.value.sizeBytes).isEqualTo(0L)
         assertThat(fileText()).isEmpty()
@@ -186,10 +197,10 @@ class DetailedLoggingServiceTest {
         Timber.plant(l.tree)
         l.enable()
         Timber.tag("SafetyVolume").i("from the first run")
-        drain(l)
+        drain(l, "from the first run")
         l.disable()
         l.enable()
-        drain(l)
+        drain(l, "DETAILED LOG START")
         assertThat(fileText()).doesNotContain("from the first run")
     }
 }

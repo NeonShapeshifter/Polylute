@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Storage
@@ -47,7 +46,6 @@ import com.lostf1sh.pixelplayeross.data.preferences.DAP_SCREEN_TIMEOUT_NEVER_WHI
 import com.lostf1sh.pixelplayeross.dap.compat.CapabilityStatus
 import com.lostf1sh.pixelplayeross.dap.compat.DeviceCapability
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.DapAudioRouteKind
-import com.lostf1sh.pixelplayeross.presentation.viewmodel.DapBatteryPlug
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.DapDeviceControlPolicy
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.ScreenTimeoutPolicy
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.DeviceControlUiState
@@ -71,7 +69,6 @@ fun DapQuickDeviceControls(
     onDigitalGainChanged: (Int) -> Unit = {},
     /** F-05: opens the page that owns the screen timeout. Null hides the "never" notice. */
     onReviewScreenTimeout: (() -> Unit)? = null,
-    showBattery: Boolean = true,
     showBrightness: Boolean = true,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -114,30 +111,6 @@ fun DapQuickDeviceControls(
                 }
 
                 DapVolumeBlock(state, onVolumeChanged, onDigitalGainChanged)
-
-                if (showBattery) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-
-                    DapControlHeader(
-                        icon = { Icon(Icons.Rounded.BatteryChargingFull, null) },
-                        title = stringResource(R.string.dap_battery_title),
-                        value = "${state.batteryPercent}%",
-                    )
-                    Text(
-                        text = buildString {
-                            append(
-                                stringResource(
-                                    if (state.batteryCharging) R.string.dap_battery_charging
-                                    else R.string.dap_battery_not_charging
-                                )
-                            )
-                            append(" · ")
-                            append(dapBatteryPlugLabel(state.batteryPlug))
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
     }
@@ -569,15 +542,14 @@ private fun DapStatusRow(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 
 /**
  * The one-line description of where the audio is going: "SNOWSKY Melody · USB Direct · 24 bits ·
- * 48 kHz", "Cubitt Sound · Bluetooth". Shared by Settings and the DAP lock surface so both say the
- * same thing about the same output.
+ * 48 kHz", "Cubitt Sound · Bluetooth". The lock screen draws the same labels on separate lines.
  */
 @Composable
 internal fun dapOutputSignalLine(state: DeviceControlUiState): String =
     "${dapOutputPrimaryLabel(state)} · ${dapOutputSecondaryLabel(state)}"
 
 @Composable
-private fun dapOutputPrimaryLabel(state: DeviceControlUiState): String = when (state.audioRouteKind) {
+internal fun dapOutputPrimaryLabel(state: DeviceControlUiState): String = when (state.audioRouteKind) {
     DapAudioRouteKind.USB_DIRECT -> state.audioOutputName ?: stringResource(R.string.dap_output_usb_direct)
     DapAudioRouteKind.BLUETOOTH -> state.audioOutputName ?: stringResource(R.string.dap_output_bluetooth)
     DapAudioRouteKind.USB_ANDROID -> state.audioOutputName ?: stringResource(R.string.dap_output_android_usb)
@@ -587,7 +559,7 @@ private fun dapOutputPrimaryLabel(state: DeviceControlUiState): String = when (s
 }
 
 @Composable
-private fun dapOutputSecondaryLabel(state: DeviceControlUiState): String {
+internal fun dapOutputSecondaryLabel(state: DeviceControlUiState): String {
     if (state.usbDirectState == UsbDirectSinkState.USB_DIRECT_ERROR) {
         return stringResource(R.string.dap_direct_failed_short)
     }
@@ -619,17 +591,6 @@ private fun dapOutputSecondaryLabel(state: DeviceControlUiState): String {
         else -> stringResource(R.string.dap_output_no_usb_dac)
     }
 }
-
-@Composable
-private fun dapBatteryPlugLabel(plug: DapBatteryPlug): String = stringResource(
-    when (plug) {
-        DapBatteryPlug.NONE -> R.string.dap_battery_plug_none
-        DapBatteryPlug.AC -> R.string.dap_battery_plug_ac
-        DapBatteryPlug.USB -> R.string.dap_battery_plug_usb
-        DapBatteryPlug.WIRELESS -> R.string.dap_battery_plug_wireless
-        DapBatteryPlug.OTHER -> R.string.dap_battery_plug_other
-    }
-)
 
 private fun formatKhz(rate: Int): String = if (rate % 1000 == 0) {
     (rate / 1000).toString()

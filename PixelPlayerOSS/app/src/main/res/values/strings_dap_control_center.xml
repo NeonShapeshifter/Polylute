@@ -7,12 +7,7 @@
     <string name="dap_brightness_title">Brightness</string>
     <string name="dap_battery_title">Battery</string>
     <string name="dap_battery_charging">Charging</string>
-    <string name="dap_battery_not_charging">Not charging</string>
-    <string name="dap_battery_plug_ac">AC power</string>
-    <string name="dap_battery_plug_usb">USB power</string>
-    <string name="dap_battery_plug_wireless">Wireless power</string>
-    <string name="dap_battery_plug_other">External power</string>
-    <string name="dap_battery_plug_none">On battery</string>
+    <string name="dap_battery_readout_charging_description">%1$s %2$s, %3$s</string>
 
     <string name="dap_output_usb_direct">USB Direct</string>
     <string name="dap_output_bluetooth">Bluetooth</string>

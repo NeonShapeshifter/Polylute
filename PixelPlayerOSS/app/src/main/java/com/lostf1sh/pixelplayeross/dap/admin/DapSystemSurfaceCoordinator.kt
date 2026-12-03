@@ -29,7 +29,7 @@ internal enum class WindowReturn {
  *  1. the window opens (`DapMaintenanceSession.begin()`), which is what keeps the containment from re-asserting itself while the
  *     surface is in front (`DapContainmentPolicy.shouldEnterLockTask` is false for as long as it is open);
  *  2. Lock Task is lifted, decided from what Android says the state *is* ([DapMaintenanceEntryPolicy.plan], F-08) and not from the
- *     product mode: nothing locked means nothing to lift (App Mode, a half-provisioned device); otherwise `stopLockTask()` first and,
+ *     product mode: app pinning blocks the surface, and an unlocked task needs no lift. For a Dedicated lock, call `stopLockTask()` first and,
  *     if that does not reach NONE, Device Owner's allowlist release ([DapMaintenanceEntryPolicy.escalation]);
  *  3. the surface is started.
  *
@@ -50,8 +50,9 @@ internal class DapSystemSurfaceCoordinator(
     private val putContainmentBack: suspend () -> Boolean,
 ) {
     suspend fun open(): SystemSurfaceOutcome {
-        beginWindow()
         val plan = DapMaintenanceEntryPolicy.plan(lockTaskModeState())
+        if (plan == DapMaintenanceEntryPolicy.Plan.BLOCK_WHILE_PINNED) return SystemSurfaceOutcome.BLOCKED_BY_PIN
+        beginWindow()
         if (plan == DapMaintenanceEntryPolicy.Plan.RELEASE_LOCK_TASK) {
             val lifted = try {
                 liftLockTask()

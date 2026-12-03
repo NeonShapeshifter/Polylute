@@ -25,9 +25,9 @@ class DapMaintenanceEntryPolicyTest {
     }
 
     @Test
-    fun `any Lock Task state is released first`() {
+    fun `Dedicated Lock Task is released but app pinning is preserved`() {
         assertThat(DapMaintenanceEntryPolicy.plan(locked)).isEqualTo(DapMaintenanceEntryPolicy.Plan.RELEASE_LOCK_TASK)
-        assertThat(DapMaintenanceEntryPolicy.plan(pinned)).isEqualTo(DapMaintenanceEntryPolicy.Plan.RELEASE_LOCK_TASK)
+        assertThat(DapMaintenanceEntryPolicy.plan(pinned)).isEqualTo(DapMaintenanceEntryPolicy.Plan.BLOCK_WHILE_PINNED)
     }
 
     @Test
@@ -84,8 +84,12 @@ class DapMaintenanceEntryPolicyTest {
     fun `a stop that did not work falls back to Device Owner's allowlist`() {
         assertThat(DapMaintenanceEntryPolicy.escalation(locked, isDeviceOwner = true))
             .isEqualTo(DapMaintenanceEntryPolicy.Escalation.DEVICE_OWNER_RELEASE)
+    }
+
+    @Test
+    fun `an active pin blocks escalation even for a Device Owner`() {
         assertThat(DapMaintenanceEntryPolicy.escalation(pinned, isDeviceOwner = true))
-            .isEqualTo(DapMaintenanceEntryPolicy.Escalation.DEVICE_OWNER_RELEASE)
+            .isEqualTo(DapMaintenanceEntryPolicy.Escalation.GIVE_UP)
     }
 
     @Test

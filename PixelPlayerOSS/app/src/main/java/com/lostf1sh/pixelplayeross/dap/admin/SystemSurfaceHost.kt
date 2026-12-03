@@ -10,6 +10,13 @@ enum class SystemSurfaceOutcome {
     /** Lock Task could not be lifted: nothing was started and the containment was put back. */
     NOT_LIFTED,
 
+    /**
+     * Android app pinning holds the task (`LOCK_TASK_MODE_PINNED`): nothing was started and nothing was touched. The pin belongs to the listener,
+     * who ends it with Android's own gesture; the app does not unpin on their behalf. Callers say so ("Unpin Polylute first"), not "could not leave
+     * dedicated mode".
+     */
+    BLOCKED_BY_PIN,
+
     /** Lock Task was lifted but the surface would not start (or, for the HOME recovery, the policy could not be cleared): the containment was put back. */
     NOT_STARTED,
 }

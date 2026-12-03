@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lostf1sh.pixelplayeross.MainActivity
 import com.lostf1sh.pixelplayeross.R
 import com.lostf1sh.pixelplayeross.data.volume.SafetyMaxNotificationPromptPolicy
+import com.lostf1sh.pixelplayeross.presentation.settings.openOtherAppScreenUnlessPinned
 import com.lostf1sh.pixelplayeross.ui.ds.Dap
 import com.lostf1sh.pixelplayeross.ui.ds.DapPrimaryButton
 import com.lostf1sh.pixelplayeross.ui.ds.DapSecondaryButton
@@ -153,10 +155,22 @@ internal fun rememberNotificationPermissionMissing(): Boolean {
     return missing
 }
 
-internal fun openAppNotificationSettings(context: Context) {
+/**
+ * Opens Android's notification settings for this app: another app's screen, so not while Android app pinning holds Polylute
+ * ([openOtherAppScreenUnlessPinned] says why instead). [pinned] is read from Android through the activity; [notify] shows the message.
+ */
+internal fun openAppNotificationSettings(
+    context: Context,
+    pinned: Boolean = context.findMainActivity()?.isAppPinned() == true,
+    notify: (Int) -> Unit = { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() },
+) {
     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     }
+    openOtherAppScreenUnlessPinned(pinned, notify) { launchAppNotificationSettings(context, intent) }
+}
+
+private fun launchAppNotificationSettings(context: Context, intent: Intent) {
     val activity = context.findMainActivity()
     if (activity != null) {
         activity.beginTemporarySystemConfirmation { flowReady ->

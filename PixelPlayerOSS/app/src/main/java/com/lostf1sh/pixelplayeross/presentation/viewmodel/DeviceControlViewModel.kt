@@ -3,14 +3,10 @@ package com.lostf1sh.pixelplayeross.presentation.viewmodel
 import com.lostf1sh.pixelplayeross.data.volume.PristineModeController
 import com.lostf1sh.pixelplayeross.data.volume.PristineModePolicy
 import com.lostf1sh.pixelplayeross.data.volume.PristineToggleResult
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.os.BatteryManager
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
@@ -59,14 +55,6 @@ enum class DapAudioRouteKind {
     ANDROID_AUDIO,
 }
 
-enum class DapBatteryPlug {
-    NONE,
-    AC,
-    USB,
-    WIRELESS,
-    OTHER,
-}
-
 enum class DapManagedRadio {
     WIFI,
     BLUETOOTH,
@@ -108,9 +96,6 @@ data class DeviceControlUiState(
     val usbDirectRate: Int? = null,
     val usbDirectBitDepth: Int? = null,
     val usbDirectError: String? = null,
-    val batteryPercent: Int = 0,
-    val batteryCharging: Boolean = false,
-    val batteryPlug: DapBatteryPlug = DapBatteryPlug.NONE,
     val wifiRadioEnabled: Boolean = false,
     val wifiConnected: Boolean = false,
     val bluetoothEnabled: Boolean = false,
@@ -214,13 +199,6 @@ class DeviceControlViewModel @Inject constructor(
     private var pendingScreenTimeoutMillis: Long? = null
     private var brightnessPersistJob: Job? = null
 
-    private val batteryReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
-            updateBattery(intent)
-        }
-    }
-
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refreshAudioState()
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refreshAudioState()
@@ -228,8 +206,6 @@ class DeviceControlViewModel @Inject constructor(
 
     init {
         connectivityStateHolder.initialize()
-        context.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            ?.let(::updateBattery)
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
 
         viewModelScope.launch {
@@ -532,27 +508,6 @@ class DeviceControlViewModel @Inject constructor(
         }
     }
 
-    private fun updateBattery(intent: Intent) {
-        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
-        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
-        _uiState.update {
-            it.copy(
-                batteryPercent = (level * 100 / scale).coerceIn(0, 100),
-                batteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    status == BatteryManager.BATTERY_STATUS_FULL,
-                batteryPlug = when (plugged) {
-                    0 -> DapBatteryPlug.NONE
-                    BatteryManager.BATTERY_PLUGGED_AC -> DapBatteryPlug.AC
-                    BatteryManager.BATTERY_PLUGGED_USB -> DapBatteryPlug.USB
-                    BatteryManager.BATTERY_PLUGGED_WIRELESS -> DapBatteryPlug.WIRELESS
-                    else -> DapBatteryPlug.OTHER
-                },
-            )
-        }
-    }
-
     private fun readSystemBrightnessPercent(): Int {
         val raw = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
@@ -563,7 +518,6 @@ class DeviceControlViewModel @Inject constructor(
     private fun readSystemScreenTimeout(): Long = SystemScreenTimeout.read(context) ?: 60_000L
 
     override fun onCleared() {
-        runCatching { context.unregisterReceiver(batteryReceiver) }
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
         super.onCleared()
     }

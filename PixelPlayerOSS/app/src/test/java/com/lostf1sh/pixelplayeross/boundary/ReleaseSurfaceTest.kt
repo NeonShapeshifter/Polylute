@@ -11,6 +11,7 @@ import com.lostf1sh.pixelplayeross.data.dac.fiio.DacEqPreGainSenseSwitch
 import com.lostf1sh.pixelplayeross.data.dac.fiio.DacEqWriteSwitch
 import com.lostf1sh.pixelplayeross.data.dac.fiio.PreGainSense
 import com.lostf1sh.pixelplayeross.data.service.player.RateSwitchPrerollSetting
+import com.lostf1sh.pixelplayeross.presentation.components.NoiseMarkPolicy
 import com.lostf1sh.pixelplayeross.presentation.settings.MaintenanceToolsPolicy
 import java.io.File
 import java.util.Locale
@@ -27,7 +28,8 @@ import org.robolectric.annotation.Config
  * run (`./gradlew :app:testReleaseUnitTest --tests '*ReleaseSurfaceTest'`) proves it is gone:
  *
  * - the debug source set's classes (the `SET_*` receiver, the capture and the DAC EQ commands, the button-sheet activity) are not in the release;
- * - B39-S2: the one exception is the noise mark ("Marcar ruido ahora"), which is in the main source set and in every build;
+ * - B86: "Mark noise now" (the row in the More sheet and in Maintenance, its dialog and the code that writes the file) is a debug build's too; B39-S2
+ *   had put it in every build. What the detailed log reads from the same object (the stream's state and the output's seconds) stays in every build;
  * - the test crash row is not offered, and the persisted
  *   debug switches (the DAC EQ write override, the rate-switch preroll, the pre-gain sense) ignore what is stored
  *   in their files and refuse to be set.
@@ -82,10 +84,13 @@ class ReleaseSurfaceTest {
     }
 
     @Test
-    fun `the noise mark is in every build, and so is nothing else that was a debug hook`() {
-        // B39-S2: "Marcar ruido ahora" is the one action of the old debug bridge that a release has. It is a button, not a bridge.
-        val noiseMark = runCatching { Class.forName("com.lostf1sh.pixelplayeross.data.diagnostics.NoiseMark") }
-        assertThat(noiseMark.isSuccess).isTrue()
+    fun `the noise mark row is offered in a debug build and in no other, and the old debug hooks are gone from both`() {
+        // B86: the same decision the Maintenance row and the More sheet row ask, for both builds
+        assertThat(NoiseMarkPolicy.offered()).isEqualTo(debugBuild)
+        assertThat(NoiseMarkPolicy.offered(debugBuild = false)).isFalse()
+        assertThat(NoiseMarkPolicy.offered(debugBuild = true)).isTrue()
+        // the object stays in the main source set: the detailed log reads the stream's state through it (R8 keeps that half only)
+        assertThat(runCatching { Class.forName("com.lostf1sh.pixelplayeross.data.diagnostics.NoiseMark") }.isSuccess).isTrue()
         // the hook object and the provider that installed it in a debug build are gone for good, in both variants
         for (gone in listOf("com.lostf1sh.pixelplayeross.data.diagnostics.DebugHooks", "com.lostf1sh.pixelplayeross.dap.admin.DebugHooksProvider")) {
             assertThat(runCatching { Class.forName(gone) }.isSuccess).isFalse()
@@ -190,6 +195,43 @@ class ReleaseSurfaceTest {
     }
 
     @Test
+    fun `B86 both noise mark rows sit behind the policy, and nothing else in the main sources opens the mark`() {
+        fun code(file: File) = file.readLines().filterNot { it.trim().let { line -> line.startsWith("*") || line.startsWith("//") || line.startsWith("/*") } }
+            .joinToString("\n") { it.substringBefore("//") }.replace("\r\n", "\n")
+        val components = "main/java/com/lostf1sh/pixelplayeross/presentation/components"
+        val sheet = code(File(app, "$components/SongInfoBottomSheet.kt"))
+        val maintenance = code(File(app, "main/java/com/lostf1sh/pixelplayeross/presentation/screens/MaintenanceScreen.kt"))
+        // the More sheet: one guard, ahead of the row, the state and the dialog
+        val sheetGuard = sheet.indexOf("if (onViewTrackDetails != null && NoiseMarkPolicy.offered()) {")
+        assertThat(sheetGuard).isAtLeast(0)
+        for (name in listOf("rememberNoiseMarkState()", "R.string.noise_mark)", "NoiseMarkDialog(noiseMark)", "R.string.more_group_diagnostics")) {
+            assertWithMessage(name).that(sheet.indexOf(name)).isGreaterThan(sheetGuard)
+            assertWithMessage(name).that(sheet.indexOf(name)).isEqualTo(sheet.lastIndexOf(name))
+        }
+        // Maintenance: the page's parameter defaults to the policy and one `if` holds the row, the state and the dialog
+        assertThat(maintenance).contains("offersNoiseMark: Boolean = NoiseMarkPolicy.offered(),")
+        val maintenanceGuard = maintenance.indexOf("if (offersNoiseMark) {")
+        assertThat(maintenanceGuard).isAtLeast(0)
+        for (name in listOf("rememberNoiseMarkState()", "R.string.noise_mark)", "NoiseMarkDialog(noiseMark)")) {
+            assertWithMessage(name).that(maintenance.indexOf(name)).isGreaterThan(maintenanceGuard)
+            assertWithMessage(name).that(maintenance.indexOf(name)).isEqualTo(maintenance.lastIndexOf(name))
+        }
+        // the gate is the policy and not a second spelling of BuildConfig.DEBUG at the call sites
+        assertThat(sheet).doesNotContain("BuildConfig.DEBUG")
+        assertThat(maintenance).doesNotContain("BuildConfig.DEBUG")
+        assertThat(code(File(app, "$components/NoiseMarkAction.kt"))).contains("fun offered(debugBuild: Boolean = BuildConfig.DEBUG): Boolean = debugBuild")
+        // nobody else in the main sources uses the mark's state, its dialog, its writer or its strings
+        val users = File(app, "main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .filter { file ->
+                val c = code(file)
+                listOf("rememberNoiseMarkState", "NoiseMarkDialog", "NoiseMark.mark(", "NoiseMark.shareIntent", "R.string.noise_mark").any { c.contains(it) }
+            }.map { it.name }.toList()
+        assertThat(users).containsExactly("NoiseMarkAction.kt", "NoiseMark.kt", "SongInfoBottomSheet.kt", "MaintenanceScreen.kt")
+        // and the one-time clean-up of the files 1.1.0-1.4.2 wrote is scheduled from the application, outside the debug build
+        assertThat(code(File(app, "main/java/com/lostf1sh/pixelplayeross/PixelPlayerApplication.kt"))).contains("RetiredNoiseMarkCleanup.purge(this@PixelPlayerApplication)")
+    }
+
+    @Test
     fun `the main source set never refers to a class of the debug source set`() {
         val debugClasses = File(app, "debug/java").walkTopDown().filter { it.isFile && it.extension == "kt" }
             .flatMap { file ->
@@ -197,7 +239,7 @@ class ReleaseSurfaceTest {
                     .findAll(file.readText()).map { it.groupValues[1] }
             }.toSet()
         assertThat(debugClasses).containsAtLeast("DapDebugPolicyReceiver", "DapButtonSheetActivity")
-        // B39-S2: the noise mark is not a debug class any more
+        // B39-S2: the noise mark is not a debug class (B86: its row is gated by NoiseMarkPolicy in the main sources, not moved to the debug source set)
         assertThat(debugClasses).doesNotContain("NoiseMark")
         val main = File(app, "main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         for (file in main) {

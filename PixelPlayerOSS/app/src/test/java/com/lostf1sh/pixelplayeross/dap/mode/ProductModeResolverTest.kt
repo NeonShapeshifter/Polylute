@@ -290,13 +290,11 @@ class ProductModeResolverTest {
     }
 
     @Test
-    fun `a pin is released only when Polylute is no longer home`() {
-        fun release(home: Boolean, state: Int) = ProductModeResolver.shouldReleasePin(
-            DedicatedProvisioningEvidence(false, home, false, false, state),
-        )
-        assertTrue(release(home = false, state = ActivityManager.LOCK_TASK_MODE_PINNED))
-        assertFalse(release(home = true, state = ActivityManager.LOCK_TASK_MODE_PINNED))
-        assertFalse(release(home = false, state = ActivityManager.LOCK_TASK_MODE_NONE))
+    fun `the pin state follows Android regardless of the home role`() {
+        for (home in listOf(false, true)) {
+            assertTrue(resolve(null, isPixelPlayerHome = home, lockTaskModeState = ActivityManager.LOCK_TASK_MODE_PINNED).isAppPinned)
+            assertFalse(resolve(null, isPixelPlayerHome = home).isAppPinned)
+        }
     }
 
     private fun resolve(

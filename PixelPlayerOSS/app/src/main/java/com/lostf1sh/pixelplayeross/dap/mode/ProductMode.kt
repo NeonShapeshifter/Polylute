@@ -118,6 +118,9 @@ data class ProductModeState(
     val isLockHeld: Boolean
         get() = lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
 
+    val isAppPinned: Boolean
+        get() = lockTaskModeState == ActivityManager.LOCK_TASK_MODE_PINNED
+
     /** Whether the DAP lock surface may take a wake: Polylute is the home app, at any level (B34). */
     val allowsLockSurface: Boolean
         get() = homeRoleLevel != null
@@ -201,8 +204,4 @@ object ProductModeResolver {
         requestedMode == null || requestedMode == ProductModeRequest.APP -> null
         else -> ProductModeRequest.APP
     }
-
-    /** Whether a pin Polylute holds should be released because Polylute is no longer the home app. */
-    fun shouldReleasePin(evidence: DedicatedProvisioningEvidence): Boolean =
-        !evidence.isPixelPlayerHome && evidence.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_PINNED
 }

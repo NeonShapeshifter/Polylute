@@ -65,18 +65,17 @@ class AppPinningPolicyTest {
     }
 
     @Test
-    fun `losing home ends Pinned cleanly and the next time Polylute is home it starts at Launcher`() {
+    fun `losing home resets the requested level and preserves Android app pinning until unpinned`() {
         val phone = Phone(requested = ProductModeRequest.PINNED, pin = ActivityManager.LOCK_TASK_MODE_PINNED)
         assertThat(phone.read().level).isEqualTo(ProductLevel.PINNED)
 
         phone.home = false
-        assertThat(ProductModeResolver.shouldReleasePin(DedicatedProvisioningEvidence(false, false, false, false, phone.pin))).isTrue()
-        phone.pin = ActivityManager.LOCK_TASK_MODE_NONE // the activity released it
         val after = phone.read()
         assertThat(after.level).isNull()
+        assertThat(after.isAppPinned).isTrue()
         assertThat(phone.requested).isEqualTo(ProductModeRequest.APP)
 
-        // chosen as home again: nothing surprising happens
+        phone.pin = ActivityManager.LOCK_TASK_MODE_NONE
         phone.home = true
         assertThat(phone.read().level).isEqualTo(ProductLevel.LAUNCHER)
         assertThat(phone.read().requestedLevel).isEqualTo(ProductLevel.LAUNCHER)

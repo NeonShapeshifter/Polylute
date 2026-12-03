@@ -25,6 +25,9 @@ object DapMaintenanceEntryPolicy {
 
         /** Lock Task holds the device: release it first, whatever the product mode says. */
         RELEASE_LOCK_TASK,
+
+        /** App pinning stays in effect until the listener unpins. */
+        BLOCK_WHILE_PINNED,
     }
 
     enum class Escalation {
@@ -38,8 +41,11 @@ object DapMaintenanceEntryPolicy {
         GIVE_UP,
     }
 
-    fun plan(lockTaskModeState: Int): Plan =
-        if (lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) Plan.BEGIN_SESSION else Plan.RELEASE_LOCK_TASK
+    fun plan(lockTaskModeState: Int): Plan = when (lockTaskModeState) {
+        ActivityManager.LOCK_TASK_MODE_NONE -> Plan.BEGIN_SESSION
+        ActivityManager.LOCK_TASK_MODE_PINNED -> Plan.BLOCK_WHILE_PINNED
+        else -> Plan.RELEASE_LOCK_TASK
+    }
 
     /**
      * What to do once `stopLockTask()` has been asked for and the transition waited out.
@@ -52,6 +58,7 @@ object DapMaintenanceEntryPolicy {
      */
     fun escalation(lockTaskModeStateAfterStop: Int, isDeviceOwner: Boolean): Escalation = when {
         lockTaskModeStateAfterStop == ActivityManager.LOCK_TASK_MODE_NONE -> Escalation.NONE_NEEDED
+        lockTaskModeStateAfterStop == ActivityManager.LOCK_TASK_MODE_PINNED -> Escalation.GIVE_UP
         isDeviceOwner -> Escalation.DEVICE_OWNER_RELEASE
         else -> Escalation.GIVE_UP
     }

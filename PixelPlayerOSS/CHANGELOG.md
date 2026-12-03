@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.3
+
+- **Home app and screen pinning.** If an update removes Polylute as the home app, Polylute offers to restore it and return to your previous mode. Settings that need another app now explain when you need to unpin first.
+- **Lock screen.** Updated playback controls and battery readout for dedicated players.
+- **Library.** Refined genre browsing and the track numbers and playback indicators on album pages.
+- **Diagnostics.** Removed the noise-mark action from the release build and clear its old files on startup. Detailed logging remains available in Maintenance.
+
 ## 1.4.2
 
 - **Smoother everywhere.** Hidden screens no longer redraw in the background: the Queue sheet, the full player and the neighbouring Albums tab stay idle until you open them, so scrolling and pressing Shuffle or Random on a big library no longer stutter.

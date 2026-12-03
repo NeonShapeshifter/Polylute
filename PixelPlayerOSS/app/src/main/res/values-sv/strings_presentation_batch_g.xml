@@ -124,6 +124,7 @@ Omvänt snedstreck (\\) kan användas för att escapa teckenavgränsare.</string
     <string name="presentation_batch_g_list_song_artist_album">%1$s • %2$s</string>
     <string name="presentation_batch_g_list_cd_selected">Vald</string>
     <string name="presentation_batch_g_list_cd_more_for_title">Fler alternativ för %1$s</string>
+    <string name="album_track_number_cd">Spår %1$d</string>
     <string name="presentation_batch_g_sync_percent">%1$d%%</string>
     <string name="presentation_batch_g_stats_overview_title">Lyssningsstatistik</string>
     <string name="presentation_batch_g_stats_overview_total_plays">Spelningar</string>

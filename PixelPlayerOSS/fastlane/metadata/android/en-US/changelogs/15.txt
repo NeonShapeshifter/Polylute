@@ -1,0 +1,1 @@
+Polylute can help restore your home-app and pinning setup after an update. Dedicated players get refreshed lock-screen controls and battery information. Genre browsing and album track rows are clearer. The release build removes the old noise-mark action and its saved files. Detailed logging stays available in Maintenance.

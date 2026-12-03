@@ -47,8 +47,10 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -56,6 +58,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -63,6 +66,7 @@ import androidx.compose.ui.unit.lerp as lerpDp
 import coil.size.Size
 import com.lostf1sh.pixelplayeross.utils.formatTrackLength
 import com.lostf1sh.pixelplayeross.R
+import com.lostf1sh.pixelplayeross.data.metadata.MetadataNormalizer
 import com.lostf1sh.pixelplayeross.data.model.Song
 import com.lostf1sh.pixelplayeross.presentation.components.AutoScrollingText
 import com.lostf1sh.pixelplayeross.presentation.components.ShimmerBox
@@ -132,6 +136,30 @@ private const val GLASS_HIGHLIGHT_ALPHA = 0.12f
 
 internal val EnhancedSongRowHorizontalPadding = 13.dp
 
+/** B85-fix1: where the album page's list puts the left edge of its rows (the list's start content padding). */
+internal val AlbumSongListStartPadding = 16.dp
+
+/**
+ * B85-fix1: the album page's rows (the ones with the track number) start their content at the page's left gutter, the same x as the album's title
+ * and artist in the header, so the row's own start padding is the gutter less the list's: the row box (and the highlight drawn on it) stays where it
+ * was, and only what is inside it moves left. The end padding is the usual one: the "..." button does not move.
+ */
+internal val AlbumTrackNumberRowStartPadding = DapSpacing.Gutter - AlbumSongListStartPadding
+
+/** B85: the width of the track-number slot of an album page's row (three digits of [DapType.ValueSmall] fit), and the gap after it. */
+internal val TrackNumberSlotWidth = 32.dp
+private val TrackNumberSlotGap = 8.dp
+
+/** The test tag of the playing indicator drawn in the track-number slot. */
+internal const val TrackNumberPlayingTag = "track-number-playing"
+
+/**
+ * B85: the track number of [song] within its disc, or null when the file has none. A stored value that still carries the disc
+ * (`disc * 1000 + track`, a library not yet repaired) is unpacked the way Track Details does, so a row never reads "1012".
+ */
+internal fun trackNumberInDisc(song: Song): Int? =
+    MetadataNormalizer.unpackStoredPosition(song.trackNumber, song.discNumber).track.takeIf { it > 0 }
+
 /**
  * Enhanced song list item with multi-selection support.
  * 
@@ -140,6 +168,8 @@ internal val EnhancedSongRowHorizontalPadding = 13.dp
  * @param isCurrentSong Whether this is the current song in the queue (may be paused)
  * @param isLoading Whether to show loading shimmer state
  * @param showAlbumArt Whether to show the album art
+ * @param showTrackNumber B85: the album page's rows; when the cover is not shown, a slot in its place holds the track number (the playing
+ * indicator while the row plays, nothing when the file has no number). No effect when the cover is shown.
  * @param albumArtSize Size of the album art thumbnail when shown
  * @param customShape Optional custom shape for the surface
  * @param isSelected Whether this item is selected in multi-selection mode
@@ -157,6 +187,7 @@ fun EnhancedSongListItem(
     isCurrentSong: Boolean = false,
     isLoading: Boolean = false,
     showAlbumArt: Boolean = true,
+    showTrackNumber: Boolean = false,
     albumArtSize: Dp = DapSizes.ThumbRow,
     customShape: Shape? = null,
     containerColorOverride: Color? = null,
@@ -276,7 +307,12 @@ fun EnhancedSongListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = EnhancedSongRowHorizontalPadding, vertical = 12.dp),
+                .padding(
+                    start = if (showTrackNumber && !showAlbumArt) AlbumTrackNumberRowStartPadding else EnhancedSongRowHorizontalPadding,
+                    end = EnhancedSongRowHorizontalPadding,
+                    top = 12.dp,
+                    bottom = 12.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leading != null) {
@@ -336,6 +372,38 @@ fun EnhancedSongListItem(
                     }
                 }
                 Spacer(modifier = Modifier.width(14.dp))
+            } else if (showTrackNumber) {
+                val trackNumber = trackNumberInDisc(song)
+                // the playing indicator takes the number's place while the row plays; the trailing one is not drawn then, so there is one
+                val playingHere = isCurrentSong && isPlaying && !isSelectionMode
+                Box(
+                    modifier = Modifier
+                        .width(TrackNumberSlotWidth)
+                        .then(
+                            if (trackNumber != null) Modifier.clearAndSetSemantics {
+                                contentDescription = resources.getString(R.string.album_track_number_cd, trackNumber)
+                            } else Modifier
+                        ),
+                    // B85-fix1: the number's left edge is the slot's, so every number (9, 10, 112) starts on the gutter line
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (playingHere) {
+                        PlayingEqIcon(
+                            modifier = Modifier.size(width = 18.dp, height = 16.dp).testTag(TrackNumberPlayingTag),
+                            color = LocalDapAccent.current,
+                            isPlaying = isPlaying
+                        )
+                    } else if (trackNumber != null) {
+                        Text(
+                            text = trackNumber.toString(),
+                            style = DapType.ValueSmall,
+                            color = palette.secondaryText,
+                            textAlign = TextAlign.Start,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(TrackNumberSlotGap))
             } else {
                 Spacer(modifier = Modifier.width(4.dp))
             }
@@ -375,7 +443,7 @@ fun EnhancedSongListItem(
                 }
             }
 
-            val showPlayingIndicator = isCurrentSong && isPlaying && !isSelectionMode
+            val showPlayingIndicator = isCurrentSong && isPlaying && !isSelectionMode && !(showTrackNumber && !showAlbumArt)
             val showTrailingAction = showMoreOptionsButton && !isSelectionMode
 
             if (showPlayingIndicator) {

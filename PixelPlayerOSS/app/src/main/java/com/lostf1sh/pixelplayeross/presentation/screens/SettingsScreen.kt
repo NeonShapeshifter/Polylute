@@ -4,11 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -27,6 +22,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavController
 import com.lostf1sh.pixelplayeross.R
+import com.lostf1sh.pixelplayeross.presentation.components.DapBackScaffold
+import com.lostf1sh.pixelplayeross.presentation.components.DapBatteryReadout
+import com.lostf1sh.pixelplayeross.presentation.components.rememberDapBatteryState
 import com.lostf1sh.pixelplayeross.ui.ds.LocalDapPlayerShelfHeight
 import com.lostf1sh.pixelplayeross.presentation.model.SettingsCategory
 import com.lostf1sh.pixelplayeross.presentation.navigation.Screen
@@ -38,7 +36,6 @@ import com.lostf1sh.pixelplayeross.ui.ds.Dap
 import com.lostf1sh.pixelplayeross.ui.ds.DapContentWidth
 import com.lostf1sh.pixelplayeross.ui.ds.DapDivider
 import com.lostf1sh.pixelplayeross.ui.ds.DapGroup
-import com.lostf1sh.pixelplayeross.presentation.components.DapBackScaffold
 import com.lostf1sh.pixelplayeross.ui.ds.DapScreen
 import com.lostf1sh.pixelplayeross.ui.ds.DapScreenTitle
 import com.lostf1sh.pixelplayeross.ui.ds.DapSettingRow
@@ -83,14 +80,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         item {
-                            // The title scrolls in the viewport below the fixed navigation row.
-                            DapScreenTitle(
-                                text = stringResource(R.string.settings_top_bar_title),
-                                modifier = Modifier.padding(
-                                    start = 0.dp,
-                                    end = 0.dp,
-                                ),
-                            )
+                            SettingsTitle(showBattery = mode.product.level != null)
                         }
 
                         item {
@@ -108,7 +98,6 @@ fun SettingsScreen(
                                         deviceControlViewModel.setBrightnessPercent(percent)
                                     },
                                     onVolumeChanged = deviceControlViewModel::setMediaVolume,
-                                    showBattery = com.lostf1sh.pixelplayeross.presentation.settings.ModeSurfacePolicy.isVisible(com.lostf1sh.pixelplayeross.presentation.settings.ModeSurfacePolicy.Entry.ROOT_BATTERY, mode.product),
                                     showBrightness = com.lostf1sh.pixelplayeross.presentation.settings.ModeSurfacePolicy.isVisible(com.lostf1sh.pixelplayeross.presentation.settings.ModeSurfacePolicy.Entry.ROOT_BRIGHTNESS, mode.product),
                                     onDigitalGainChanged = deviceControlViewModel::setDigitalGainPercent,
                                     // F-05: the "never" notice leads to the page that owns the timeout.
@@ -177,6 +166,21 @@ fun SettingsScreen(
                     }
                 }
             )
+        }
+    }
+}
+
+/** The Settings title; on a DAP home (Launcher / Pinned / Dedicated) the battery sits at its trailing edge, level with it, as a small readout. */
+@Composable
+private fun SettingsTitle(showBattery: Boolean) {
+    val battery = if (showBattery) rememberDapBatteryState() else null
+    val title = stringResource(R.string.settings_top_bar_title)
+    if (battery == null) {
+        DapScreenTitle(text = title)
+    } else {
+        DapScreenTitle(text = title) {
+            // A small readout at the trailing edge, level with the title; not part of the title (it read as "Settings 84%").
+            DapBatteryReadout(battery.percent, charging = battery.charging)
         }
     }
 }

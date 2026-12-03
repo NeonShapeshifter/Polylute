@@ -291,9 +291,14 @@ open class B33GenrePageTest {
         }
         compose.waitForIdle()
         val expected = SourceOrder.genrePage(all)
-        assertSongOrder(expected)
+        // B85: the real route lands on the overview (the albums), no longer on the list: Play and Shuffle are the header's there, and "All songs" opens the list they play
+        compose.onNodeWithTag(GenreOverviewTags.TopArtists).assertExists()
         compose.onNodeWithContentDescription(s(R.string.presentation_batch_b_play_it)).performClick()
         compose.onNodeWithContentDescription(s(R.string.shortcut_shuffle_short)).performClick()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).performScrollToNode(androidx.compose.ui.test.hasTestTag(GenreOverviewTags.AllSongs))
+        compose.onNodeWithTag(GenreOverviewTags.AllSongs).performClick()
+        compose.waitForIdle()
+        assertSongOrder(expected)
         assertThat(queued.single()).isEqualTo(expected)
         assertThat(firstSongs.single()).isEqualTo(expected.first())
         assertThat(shuffled.single()).isEqualTo(expected)

@@ -240,6 +240,18 @@ open class B32SystemPageTest {
     }
 
     @Test
+    fun `while Android app pinning holds the app every Android opener says to unpin, not that Lock Task could not be left`() {
+        val host = FakeHost().apply { outcome = SystemSurfaceOutcome.BLOCKED_BY_PIN }
+        val actions = wired(host)
+        actions.onOpenAndroidSettings()
+        actions.onOpenUsbSettings()
+        actions.onOpenWifiSettings()
+        actions.onOpenBluetoothSettings()
+        assertEquals(List(4) { R.string.system_surface_unpin_first }, toasts)
+        assertTrue(toasts.none { it == R.string.maintenance_lock_task_exit_failed })
+    }
+
+    @Test
     fun `the library actions reach the view model they always reached`() {
         val actions = wired(FakeHost())
         actions.onRebuildDatabase()

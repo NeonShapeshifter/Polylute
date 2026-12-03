@@ -29,7 +29,6 @@ object ModeSurfacePolicy {
     }
 
     enum class Entry(val scope: Scope, val reason: String) {
-        ROOT_BATTERY(Scope.DAP_ONLY, "battery is a device readout for the DAP; an ordinary phone already owns its battery UI"),
         ROOT_BRIGHTNESS(Scope.DAP_ONLY, "only the DAP controls its own display; App mode follows the system brightness"),
         APPEARANCE_DAP_LOCK_SCREEN(Scope.DAP_ONLY, "the playback lock surface exists only while Polylute has a DAP home role"),
 
@@ -44,7 +43,7 @@ object ModeSurfacePolicy {
         SYSTEM_REBUILD_DATABASE(Scope.APP_AND_DAP, "repairs the library, which every mode has"),
         SYSTEM_DELETE_IMPORTED_LYRICS(Scope.APP_AND_DAP, "the lyrics are the app's data in every mode"),
         SYSTEM_CLEAN_UP_WITHOUT_FILE(Scope.APP_AND_DAP, "items whose file is gone exist in every mode"),
-        SYSTEM_MAINTENANCE(Scope.APP_AND_DAP, "the logs, the diagnostics and the noise mark are how any install is looked at"),
+        SYSTEM_MAINTENANCE(Scope.APP_AND_DAP, "the logs and the diagnostics are how any install is looked at"),
 
         // Maintenance.
         MAINTENANCE_CURRENT_HOME(Scope.DAP_OR_OWNER, "says which app answers the HOME button, which is about Polylute being one"),

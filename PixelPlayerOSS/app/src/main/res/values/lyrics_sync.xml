@@ -29,7 +29,7 @@
     <!-- B56 phase 3.4: how the lyrics show in the full player -->
     <string name="lyrics_mode_title">Lyrics in the player</string>
     <string name="lyrics_mode_desc">Where the lyrics show while a song plays.</string>
-    <string name="lyrics_mode_over_cover">Over the cover</string>
+    <string name="lyrics_mode_over_cover">Below the cover</string>
     <string name="lyrics_mode_full_page">Full page</string>
     <string name="lyrics_mode_over_cover_hint">Two lines under the cover, and the Lyrics page</string>
     <string name="lyrics_mode_full_page_hint">Only the Lyrics page</string>

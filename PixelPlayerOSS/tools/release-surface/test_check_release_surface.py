@@ -17,8 +17,9 @@ def archive(entries):
 
 WANTED = [("class", "dap/admin/DapDebugPolicyReceiver"), ("action", "com.lostf1sh.pixelplayeross.debug.SET_VOLUME"), ("row text", "Trigger a test crash")]
 
-# What a release carries (B39-S2): the noise mark's row and its native call. A toy archive that is to be clean has to have them.
-NOISE_MARK = {"base/resources.pb": b"Mark noise now", "base/dex/classes.dex": b"nativeGetSecondSummaries nativeUsbResetForRebind"}
+# What a release carries: the two native calls the library binds by name (B39-S2, B39-A7; B86 took the noise mark's row out of this).
+# A toy archive that is to be clean has to have them.
+NOISE_MARK = {"base/resources.pb": b"Polylute", "base/dex/classes.dex": b"nativeGetSecondSummaries nativeUsbResetForRebind"}
 
 
 class CheckReleaseSurface(unittest.TestCase):
@@ -56,9 +57,9 @@ class CheckReleaseSurface(unittest.TestCase):
         wanted = check.needles(check.DEFAULT_DEBUG_MANIFEST, check.DEFAULT_DEBUG_MANIFEST.parents[1] / "main/res")
         actions = [needle for kind, needle in wanted if kind == "action"]
         self.assertIn("com.lostf1sh.pixelplayeross.debug.SET_DAC_EQ_WRITES_ALLOWED", actions)
-        self.assertIn("com.lostf1sh.pixelplayeross.debug.MARK_NOISE", actions)   # the broadcast stays debug; the row it shares an action with does not
+        self.assertIn("com.lostf1sh.pixelplayeross.debug.MARK_NOISE", actions)   # the broadcast is debug, and since B86 so is the row
         self.assertGreater(len([1 for kind, _ in wanted if kind == "row text"]), 3)   # the crash row's title and subtitle, in three languages
-        self.assertNotIn(("row text", "Mark noise now"), wanted)
+        self.assertIn(("noise mark text", "Mark noise now"), wanted)
 
     def test_development_session_profiling_is_rejected_in_a_release(self):
         path = archive({"base/dex/classes.dex": check.DEBUG_INSTRUMENTATION[0].encode()})
@@ -72,7 +73,7 @@ class CheckReleaseSurface(unittest.TestCase):
         classes = {needle for kind, needle in wanted if kind == "class"}
         for name in ("DapDebugPolicyReceiver", "DirectPathCapture", "DacEqDebugCommands", "DapButtonSheetActivity", "DualPlayerEngineDebugEntryPoint"):
             self.assertTrue(any(c.endswith("/" + name) for c in classes), name)
-        # B39-S2: the mark is main code now, so its new class is not a debug class
+        # B39-S2: the mark is main code (its stream-state half is read by the detailed log), so its class is not a debug class
         self.assertNotIn("com/lostf1sh/pixelplayeross/data/diagnostics/NoiseMark", classes)
         self.assertNotIn("data/diagnostics/NoiseMark", classes)
 
@@ -111,21 +112,27 @@ class CheckOldProductName(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_the_main_command_fails_on_the_old_name_and_passes_without_it(self):
-        clean = archive({"base/dex/classes.dex": b"Lcom/x; nativeGetSecondSummaries nativeUsbResetForRebind", "base/resources.pb": b"Polylute Music Playback Mark noise now"})
-        dirty = archive({"base/dex/classes.dex": b"Lcom/x; nativeGetSecondSummaries nativeUsbResetForRebind", "base/resources.pb": b"PixelPlayerOSS Music Playback Mark noise now"})
+        clean = archive({"base/dex/classes.dex": b"Lcom/x; nativeGetSecondSummaries nativeUsbResetForRebind", "base/resources.pb": b"Polylute Music Playback"})
+        dirty = archive({"base/dex/classes.dex": b"Lcom/x; nativeGetSecondSummaries nativeUsbResetForRebind", "base/resources.pb": b"PixelPlayerOSS Music Playback"})
         self.paths = [clean, dirty]
         self.assertEqual(check.main([clean]), 0)
         self.assertEqual(check.main([dirty]), 1)
 
 
-class CheckNoiseMarkIsInTheRelease(unittest.TestCase):
-    """B39-S2: the release carries the noise mark, and only that, of what the debug build has."""
+class CheckNoiseMarkIsNotInTheRelease(unittest.TestCase):
+    """B86: the release carries the native calls it binds by name, and none of the noise mark (B39-S2 had required its row here)."""
 
     def tearDown(self):
         for path in getattr(self, "paths", []):
             os.unlink(path)
 
-    def test_a_release_with_the_row_and_the_native_call_is_clean(self):
+    def hits(self, entries):
+        path = archive(entries)
+        self.paths = getattr(self, "paths", []) + [path]
+        wanted = check.needles(check.DEFAULT_DEBUG_MANIFEST, check.DEFAULT_DEBUG_MANIFEST.parents[1] / "main/res")
+        return check.scan(path, wanted)[0], path
+
+    def test_a_release_with_the_native_calls_and_no_mark_is_clean(self):
         clean = archive(NOISE_MARK)
         self.paths = [clean]
         self.assertEqual(check.missing_required(clean), [])
@@ -134,33 +141,54 @@ class CheckNoiseMarkIsInTheRelease(unittest.TestCase):
         self.paths.append(injected)
         self.assertEqual(check.main([injected]), 1)
 
-    def test_a_release_that_lost_the_row_or_the_native_call_fails(self):
-        no_row = archive({"base/resources.pb": b"Polylute", "base/dex/classes.dex": b"nativeGetSecondSummaries nativeUsbResetForRebind"})
-        no_call = archive({"base/resources.pb": b"Mark noise now", "base/dex/classes.dex": b"Lcom/x;"})
-        self.paths = [no_row, no_call]
-        self.assertEqual(check.missing_required(no_row), [("noise mark row", "Mark noise now")])
+    def test_the_row_the_dialog_and_the_share_sheet_text_are_found_in_all_three_languages(self):
+        for text in ("Mark noise now", "Marcar ruido ahora", "Markera brus nu", "Noise marked", "Ruido marcado", "Brus markerat",
+                     "Share the noise mark", "Compartir la marca de ruido", "Dela brusmarkeringen"):
+            hits, path = self.hits({**NOISE_MARK, "base/resources.pb": b"..." + text.encode() + b"..."})
+            self.assertIn(("base/resources.pb", "noise mark text", text), hits, text)
+            self.assertEqual(check.main([path]), 1, text)
+
+    def test_the_text_of_an_apk_resource_table_is_found_too(self):
+        hits, path = self.hits({**NOISE_MARK, "resources.arsc": "Mark noise now".encode("utf-16-le")})
+        self.assertEqual([needle for _, kind, needle in hits if kind == "noise mark text"], ["Mark noise now"])
+        self.assertEqual(check.main([path]), 1)
+
+    def test_the_code_that_writes_the_file_is_found(self):
+        for code in check.NOISE_MARK_CODE:
+            hits, path = self.hits({"base/dex/classes.dex": b"nativeGetSecondSummaries nativeUsbResetForRebind " + code.encode()})
+            self.assertIn(("base/dex/classes.dex", "noise mark code", code), hits, code)
+            self.assertEqual(check.main([path]), 1, code)
+
+    def test_the_stream_state_the_detailed_log_reads_is_not_a_noise_mark(self):
+        # the release keeps `gather` and the summaries for the detailed log: their names are not what is looked for
+        hits, path = self.hits({"base/dex/classes.dex": b"nativeGetSecondSummaries nativeUsbResetForRebind feedback.policy usb.confirmedRateHz detailed-logs"})
+        self.assertEqual(hits, [])
+        self.assertEqual(check.main([path]), 0)
+
+    def test_a_release_that_lost_the_native_call_fails(self):
+        no_call = archive({"base/resources.pb": b"Polylute", "base/dex/classes.dex": b"Lcom/x;"})
+        self.paths = [no_call]
         self.assertEqual(
             check.missing_required(no_call),
-            [("noise mark native call", "nativeGetSecondSummaries"), ("DAC release reset native call", "nativeUsbResetForRebind")],
+            [("output summaries native call", "nativeGetSecondSummaries"), ("DAC release reset native call", "nativeUsbResetForRebind")],
         )
-        self.assertEqual(check.main([no_row]), 1)
         self.assertEqual(check.main([no_call]), 1)
 
     def test_a_release_that_lost_only_the_dac_reset_call_fails(self):
-        # B39-A7: the reset that hands a DAC back to Android is bound by name from the native library, like the noise mark's call
-        no_reset = archive({"base/resources.pb": b"Mark noise now", "base/dex/classes.dex": b"nativeGetSecondSummaries"})
+        # B39-A7: the reset that hands a DAC back to Android is bound by name from the native library, like the output's summaries call
+        no_reset = archive({"base/resources.pb": b"Polylute", "base/dex/classes.dex": b"nativeGetSecondSummaries"})
         self.paths = [no_reset]
         self.assertEqual(check.missing_required(no_reset), [("DAC release reset native call", "nativeUsbResetForRebind")])
         self.assertEqual(check.main([no_reset]), 1)
 
-    def test_the_noise_mark_alone_does_not_excuse_a_debug_receiver_or_a_debug_action(self):
+    def test_the_native_calls_alone_do_not_excuse_a_debug_receiver_or_a_debug_action(self):
         receiver = archive({**NOISE_MARK, "base/dex/classes.dex": b"nativeGetSecondSummaries nativeUsbResetForRebind Lcom/lostf1sh/pixelplayeross/dap/admin/DapDebugPolicyReceiver;"})
         action = archive({**NOISE_MARK, "base/manifest/AndroidManifest.xml": b"com.lostf1sh.pixelplayeross.debug.SET_VOLUME"})
         marker = archive({**NOISE_MARK, "base/manifest/AndroidManifest.xml": b"com.lostf1sh.pixelplayeross.debug.MARK_NOISE"})
         self.paths = [receiver, action, marker]
         self.assertEqual(check.main([receiver]), 1)
         self.assertEqual(check.main([action]), 1)
-        # the shell broadcast is a debug action: a release that declared it would fail, with or without the mark
+        # the shell broadcast is a debug action: a release that declared it would fail
         self.assertEqual(check.main([marker]), 1)
 
     def test_the_old_debug_provider_and_hook_coming_back_are_found(self):
@@ -237,5 +265,18 @@ class CheckReleaseAbis(unittest.TestCase):
         try:
             self.assertEqual(check.native_abis(path), ["arm64-v8a", "armeabi-v7a"])
             self.assertEqual(check.unexpected_native_abis(path), [])
+        finally:
+            os.unlink(path)
+
+
+class CheckNativeHomePaths(unittest.TestCase):
+    def test_only_native_entries_with_absolute_home_paths_are_reported(self):
+        private_library = "lib/arm64-v8a/libprivate.so"
+        path = archive({
+            private_library: b"ELF\x00/home/builder/checkout/src/jni.cc\x00",
+            "lib/arm64-v8a/librelative.so": b"ELF\x00./src/jni.cc\x00",
+        })
+        try:
+            self.assertEqual(check.native_home_path_entries(path), [private_library])
         finally:
             os.unlink(path)

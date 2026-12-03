@@ -59,8 +59,10 @@ class HomeModeActionsTest {
         val opened = mutableListOf<String>()
         var pickerAvailable = true
         var refreshes = 0
+        var homeExits = 0
         var copied: String? = null
         var securityOpens = 0
+        val batteryOpens = mutableListOf<Boolean>()
 
         // one list of everything the platform was asked, in order
         val timeline = mutableListOf<String>()
@@ -73,9 +75,11 @@ class HomeModeActionsTest {
             modeHost = mode.takeIf { withMode },
             openHomePicker = { timeline += "picker"; opened += "picker"; pickerAvailable },
             openSecuritySettings = { securityOpens++; true },
+            openBatterySettings = { batteryOpens += it },
             dpmCommand = "adb shell dpm set-device-owner a/b",
             copy = { copied = it },
             notify = { toasts += it },
+            homeExitChosen = { homeExits++ },
         )
     }
 
@@ -107,6 +111,34 @@ class HomeModeActionsTest {
     }
 
     @Test
+    fun `B84 - opening the picker on a phone records that the listener may be leaving, and a picker that did not open records nothing`() {
+        val launcher = Rig(mode())
+        launcher.actions().onChooseHomeApp()
+        assertThat(launcher.homeExits).isEqualTo(1)
+
+        val app = Rig(mode(home = false))
+        app.actions().onChooseHomeApp()
+        assertThat(app.homeExits).isEqualTo(1)
+
+        val none = Rig(mode()).apply { pickerAvailable = false }
+        none.actions().onChooseHomeApp()
+        assertThat(none.homeExits).isEqualTo(0)
+
+        // pinned says to unpin first and shows no picker: nothing was chosen
+        val pinned = Rig(mode(lock = ActivityManager.LOCK_TASK_MODE_PINNED))
+        pinned.actions().onChooseHomeApp()
+        assertThat(pinned.homeExits).isEqualTo(0)
+    }
+
+    @Test
+    fun `B84 - Dedicated keeps its own recorded exit and does not feed the phone's home memory`() {
+        val rig = Rig(mode(owner = true, flag = true, permitted = true, lock = ActivityManager.LOCK_TASK_MODE_LOCKED))
+        rig.actions().onChooseHomeApp()
+        assertThat(rig.opened).containsExactly("picker")
+        assertThat(rig.homeExits).isEqualTo(0)
+    }
+
+    @Test
     fun `a device with no home picker says so`() {
         val rig = Rig(mode()).apply { pickerAvailable = false }
         rig.actions().onChooseHomeApp()
@@ -114,11 +146,12 @@ class HomeModeActionsTest {
     }
 
     @Test
-    fun `choosing the home app while Pinned lets go of the pin first`() {
+    fun `choosing the home app while pinned requires Soltar ahora first`() {
         val rig = Rig(mode(lock = ActivityManager.LOCK_TASK_MODE_PINNED))
         rig.actions().onChooseHomeApp()
-        assertThat(rig.mode.events).containsExactly("unpin")
-        assertThat(rig.opened).containsExactly("picker")
+        assertThat(rig.mode.events).isEmpty()
+        assertThat(rig.opened).isEmpty()
+        assertThat(rig.toasts).containsExactly(R.string.home_mode_unpin_first)
     }
 
     @Test
@@ -135,6 +168,12 @@ class HomeModeActionsTest {
         failing.actions().onChooseHomeApp()
         assertThat(failing.opened).isEmpty()
         assertThat(failing.toasts).containsExactly(R.string.maintenance_lock_task_exit_failed)
+
+        failing.toasts.clear()
+        failing.surfaces.outcome = SystemSurfaceOutcome.BLOCKED_BY_PIN
+        failing.actions().onChooseHomeApp()
+        assertThat(failing.opened).isEmpty()
+        assertThat(failing.toasts).containsExactly(R.string.home_mode_unpin_first)
 
         failing.toasts.clear()
         failing.surfaces.outcome = SystemSurfaceOutcome.NOT_STARTED
@@ -174,11 +213,28 @@ class HomeModeActionsTest {
     }
 
     @Test
-    fun `leaving Pinned for another level releases the pin`() {
+    fun `changing level cannot release the pin or change the request`() {
         val rig = Rig(mode(requested = ProductModeRequest.PINNED, lock = ActivityManager.LOCK_TASK_MODE_PINNED))
         rig.actions().onSelectLevel(ProductLevel.LAUNCHER)
-        assertThat(rig.mode.events).containsExactly("unpin")
-        assertThat(rig.requested).containsExactly(ProductLevel.LAUNCHER)
+        assertThat(rig.mode.events).isEmpty()
+        assertThat(rig.requested).isEmpty()
+    }
+
+    @Test
+    fun `battery help opens system settings only when the app is not pinned`() {
+        val rig = Rig(mode())
+        val actions = rig.actions()
+        actions.onOpenBatterySettings()
+        actions.onOpenManufacturerBatterySettings()
+        assertThat(rig.batteryOpens).containsExactly(false, true).inOrder()
+
+        rig.state = mode(lock = ActivityManager.LOCK_TASK_MODE_PINNED)
+        rig.batteryOpens.clear()
+        actions.onOpenBatterySettings()
+        actions.onOpenManufacturerBatterySettings()
+        assertThat(rig.batteryOpens).isEmpty()
+        assertThat(rig.toasts).containsExactly(R.string.home_mode_battery_unpin_first, R.string.home_mode_battery_unpin_first)
+        assertThat(rig.mode.events).isEmpty()
     }
 
     @Test

@@ -82,8 +82,8 @@
                 <action android:name="com.lostf1sh.pixelplayeross.debug.SET_FEEDBACK_POLICY" />
                 <!--
                   B27-A5 (N-07): "I heard noise just now" - writes the last 30 s of the USB output's one-second summaries and the stream's
-                  state to files/noise-marks/ (extra: seconds = 1..128). Since B39-S2 the action itself is in the release (More sheet and
-                  Maintenance: data/diagnostics/NoiseMark); only this broadcast, to run it from a shell, is debug.
+                  state to files/noise-marks/ (extra: seconds = 1..128). B39-S2 put the row in every build (More sheet and Maintenance:
+                  data/diagnostics/NoiseMark); B86 took it out of the release again: the rows and this broadcast are debug-build only.
                 -->
                 <action android:name="com.lostf1sh.pixelplayeross.debug.MARK_NOISE" />
                 <!--

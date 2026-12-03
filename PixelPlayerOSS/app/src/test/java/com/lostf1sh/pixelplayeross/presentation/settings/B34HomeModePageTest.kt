@@ -2,6 +2,8 @@ package com.lostf1sh.pixelplayeross.presentation.settings
 
 import android.app.ActivityManager
 import android.content.ComponentName
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -17,6 +20,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.lostf1sh.pixelplayeross.R
@@ -67,6 +72,8 @@ open class B34HomeModePageTest {
         override fun onPinNow() { calls += "pin" }
         override fun onUnpin() { calls += "unpin" }
         override fun onOpenSecuritySettings() { calls += "security" }
+        override fun onOpenBatterySettings() { calls += "battery" }
+        override fun onOpenManufacturerBatterySettings() { calls += "manufacturerBattery" }
         override fun onCopyDpmCommand() { calls += "copy" }
         override fun onReturnToDap() { calls += "return" }
         override fun onReleaseDeviceOwner() { calls += "release" }
@@ -105,7 +112,7 @@ open class B34HomeModePageTest {
     private fun count(id: Int) = compose.onAllNodesWithText(s(id)).fetchSemanticsNodes().size
 
     @Test
-    fun `when Polylute is not home only the home row shows, with the line that says why`() {
+    fun `when Polylute is not home the level picker waits and battery help is available`() {
         show(state(home = false))
         node(R.string.home_mode_choose_home).assertHasClickAction()
         node(R.string.home_mode_levels_after_home).assertExists()
@@ -113,6 +120,7 @@ open class B34HomeModePageTest {
         compose.onNodeWithText(context.getString(R.string.home_mode_home_now, "Example Launcher")).assertExists()
         listOf(R.string.home_mode_section_level, R.string.home_mode_requested, R.string.home_mode_actual, R.string.home_mode_level_pinned, R.string.home_mode_level_dedicated)
             .forEach { assertEquals(0, count(it)) }
+        node(R.string.home_mode_battery_optimization).assertHasClickAction()
         B34Renders.saveAs(compose, "page-not-home-$language")
     }
 
@@ -167,10 +175,33 @@ open class B34HomeModePageTest {
         node(R.string.home_mode_pinned_active).assertExists()
         assertEquals(0, count(R.string.home_mode_not_confirmed))
         assertEquals(0, count(R.string.home_mode_pin_now))
+        node(R.string.home_mode_choose_home).assertHasNoClickAction()
+        node(R.string.home_mode_battery_optimization).assertHasNoClickAction()
         node(R.string.home_mode_unpin_now).performClick()
         node(R.string.home_mode_unpin_how).assertExists()
         assertEquals(listOf("unpin"), actions.calls)
         B34Renders.saveAs(compose, "page-pinned-active-$language")
+    }
+
+    @Test
+    fun `battery settings show the Android exemption and Honor shortcut`() {
+        show(state().copy(batteryOptimizationsIgnored = true, manufacturerBatteryHelp = R.string.home_mode_honor_battery_help))
+        node(R.string.home_mode_battery_exempt).assertExists()
+        node(R.string.home_mode_honor_battery_help).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            assertTrue(getLayout(layouts))
+            assertTrue(layouts.none { it.hasVisualOverflow })
+        }
+        node(R.string.home_mode_battery_optimization).performClick()
+        node(R.string.home_mode_manufacturer_battery_settings).performClick()
+        assertEquals(listOf("battery", "manufacturerBattery"), actions.calls)
+
+        val honor = manufacturerBatteryHelp("HONOR", "HONOR")
+        assertEquals(R.string.home_mode_honor_battery_help, honor)
+        val android = playbackBatteryIntents("app.polylute.debug", manufacturer = false, manufacturerHelp = honor)
+        assertEquals(listOf(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, Settings.ACTION_APPLICATION_DETAILS_SETTINGS), android.map { it.action })
+        assertEquals("package:app.polylute.debug", android.last().dataString)
+        assertEquals(Intent.ACTION_POWER_USAGE_SUMMARY, playbackBatteryIntents("app.polylute", true, honor).first().action)
     }
 
     @Test

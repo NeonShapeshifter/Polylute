@@ -56,21 +56,6 @@ class ProductModeController(context: Context) {
 
     fun requestDedicatedSetup(): ProductModeState = requestLevel(ProductLevel.DEDICATED)
 
-    /** Whether Polylute holds an app pin it should not (it is no longer the home app); the activity releases it. */
-    fun shouldReleasePin(): Boolean {
-        val ownerState = deviceOwnerController.currentState()
-        return ProductModeResolver.shouldReleasePin(
-            DedicatedProvisioningEvidence(
-                isDeviceOwner = ownerState.isDeviceOwner,
-                isPixelPlayerHome = ownerState.isPixelPlayerHome,
-                isDedicatedModeEnabled = ownerState.isDedicatedModeEnabled,
-                isLockTaskPermitted = ownerState.isLockTaskPermitted,
-                lockTaskModeState = ownerState.lockTaskModeState,
-                homeExitChosen = ownerState.isHomeExitChosen,
-            ),
-        )
-    }
-
     fun isDedicatedActive(): Boolean = currentState().isDedicatedActive
 
     fun restoreDedicatedPoliciesIfActive(

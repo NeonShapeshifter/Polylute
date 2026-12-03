@@ -28,14 +28,16 @@ import java.util.TimeZone
 import timber.log.Timber
 
 /**
- * B27-A5 (review N-07), in release since B39-S2: "I heard noise just now", written down while the evidence is still in memory.
+ * B27-A5 (review N-07): "I heard noise just now", written down while the evidence is still in memory. In every build from B39-S2 to 1.4.2;
+ * since B86 the row that makes a mark is offered by a debug build only ([com.lostf1sh.pixelplayeross.presentation.components.NoiseMarkPolicy]).
+ * What stays in every build is [gather] and the one-second summaries: the detailed log reads both (DetailedLoggingService).
  *
  * 2026-10-16 16:41 the owner heard ~2 s of static in Purity at 96 kHz and the log could not say what the feedback and the packets
  * did in that window; in 1.0 he heard a ~3 s "shh" once and there was nothing to look at at all. The output keeps one-second summaries of both
  * (usb-second-ring.h, ~100 bytes a second, nothing logged, in every build), and this writes the last [DEFAULT_SECONDS] of them to a
  * file with the stream's state around them: how it was opened, which feedback policy ran, the DAC's level, the route and the song. One log
  * line points at the file, and the file can be shared. The automatic private USB journal is attached too; the mark freezes that export.
- * Nothing leaves the phone until somebody explicitly shares the file. The row is in the player's More sheet and in Maintenance; a debug build can also run
+ * Nothing leaves the phone until somebody explicitly shares the file. The row is in the player's More sheet and in Maintenance (debug builds); a debug build can also run
  * it with `adb shell am broadcast -a ...debug.MARK_NOISE`, the only part of the debug bridge that has anything to do with it.
  *
  * Where the files are: `files/noise-marks/noise-<yyyyMMdd-HHmmss>.txt`, the newest [KEEP_FILES] of them.
@@ -45,7 +47,7 @@ object NoiseMark {
     const val DIRECTORY = "noise-marks"
     const val DEFAULT_SECONDS = 128
 
-    /** The marks kept on the phone; the oldest go when a new one is written, so a release install does not collect them. */
+    /** The marks kept on the phone; the oldest go when a new one is written, so an install does not collect them. */
     const val KEEP_FILES = 20
 
     /** What is known about the stream outside the native ring, as ordered `name to value` pairs ([compose] writes them as they come). */

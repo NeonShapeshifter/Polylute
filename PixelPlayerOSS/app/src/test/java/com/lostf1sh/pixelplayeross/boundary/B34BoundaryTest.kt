@@ -148,13 +148,16 @@ class B34BoundaryTest {
         // the keyguard reconciliation is still keyed on Dedicated
         assertThat(activity).contains("LaunchedEffect(lockScreenEnabled, dedicatedActive)")
         // Back at the root is swallowed by a home app at every level
-        assertThat(activity).contains("productModeController.currentState().level != null")
+        assertThat(activity).contains("homeRootBackGuard.isEnabled = product.isAppPinned || (product.level != null && launchedAsHome)")
     }
 
     @Test
-    fun `a pin ends with the home role, and a pin the listener makes or drops is noticed without a resume`() {
+    fun `pin changes are noticed without a resume and home reconciliation preserves the pin`() {
         val activity = codeOnly(source("MainActivity.kt"))
-        assertThat(activity).contains("productModeController.shouldReleasePin()")
+        val reconcile = activity.substringAfter("private fun reconcileOwnerPolicyIfHomeChanged(")
+            .substringBefore("override fun onWindowFocusChanged(")
+        assertThat(reconcile).contains("updateHomeLaunchState(intent)")
+        assertThat(reconcile).doesNotContain("releaseAppPinning()")
         assertThat(activity).contains("override fun onWindowFocusChanged(hasFocus: Boolean)")
         val tracker = codeOnly(source("dap/admin/DapHomeChangeTracker.kt"))
         assertThat(tracker).contains("val lockTaskModeState: Int")

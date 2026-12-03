@@ -62,4 +62,17 @@
     <string name="home_mode_leave_confirm_body">Polylute stops Lock Task and clears its home policy, then Android shows its home app picker. Pick another launcher; if you cancel, Polylute locks again.</string>
     <string name="maintenance_product_level">Level (confirmed by Android)</string>
     <string name="maintenance_product_level_app">None (App Mode)</string>
+    <string name="home_mode_unpin_first">Tap Unpin now before changing the home app or DAP level.</string>
+    <string name="home_mode_background_playback">Playback with the screen off</string>
+    <string name="home_mode_battery_optimization">Android battery optimization</string>
+    <string name="home_mode_battery_exempt">Polylute is exempt from Android battery optimization.</string>
+    <string name="home_mode_battery_allow">If music stops when the screen turns off, find Polylute and turn off battery optimization for it.</string>
+    <string name="home_mode_battery_unpin_first">Tap Unpin now to open battery settings.</string>
+    <string name="system_surface_unpin_first">Unpin Polylute first to open Android settings: Home and DAP mode › Unpin now.</string>
+    <string name="home_mode_manufacturer_battery_settings">Device battery settings</string>
+    <string name="home_mode_honor_battery_help">Under Battery, open App launch. Set Polylute to Manage manually and enable Auto-launch, Secondary launch, and Run in background.</string>
+    <string name="home_mode_xiaomi_battery_help">In the app settings, open Battery saver and set Polylute to No restrictions.</string>
+    <!-- B84: after an update took the home role (the one notification, on the existing quiet channel) -->
+    <string name="home_role_lost_title">Polylute is no longer your home app</string>
+    <string name="home_role_lost_text">The update reset it. Tap to set it again.</string>
 </resources>

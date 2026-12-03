@@ -31,7 +31,14 @@ class B52CompletedSizeContractTest {
             progress.value=InfoProgress(10,10,0,pending=0)
             withTimeout(2000) { while(bytes.value!=10_400_000L) delay(5) }
             assertThat(bytes.value).isEqualTo(10_400_000L)
-        } finally { subscription?.cancel();vm.viewModelScope.cancel();Dispatchers.resetMain() }
+        } finally {
+            // B84: cancel and wait. The flows of this view model run on the real music-info threads; cancelling without waiting and then
+            // resetting Main let their completion reach Dispatchers.Main after the reset, and the exception was handed to whichever runTest
+            // started next (B71GenreImageryTest in the full suite).
+            subscription?.cancelAndJoin()
+            vm.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            Dispatchers.resetMain()
+        }
     }
 }
 

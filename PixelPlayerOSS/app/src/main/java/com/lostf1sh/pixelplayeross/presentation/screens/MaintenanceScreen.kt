@@ -58,6 +58,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.decent.usbaudio.media3.UsbDirectSinkState
 import com.lostf1sh.pixelplayeross.presentation.components.NoiseMarkDialog
+import com.lostf1sh.pixelplayeross.presentation.components.NoiseMarkPolicy
 import com.lostf1sh.pixelplayeross.presentation.components.rememberNoiseMarkState
 import com.lostf1sh.pixelplayeross.presentation.model.labelRes
 import com.lostf1sh.pixelplayeross.BuildConfig
@@ -233,6 +234,7 @@ internal fun MaintenanceContent(
     onExit: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     offersTestCrash: Boolean = com.lostf1sh.pixelplayeross.presentation.settings.MaintenanceToolsPolicy.offersTestCrash(),
+    offersNoiseMark: Boolean = NoiseMarkPolicy.offered(),
     detailedLoggingActions: DetailedLoggingActions? = null,
     developmentTools: Boolean = DevelopmentToolsPolicy.enabled(),
 ) {
@@ -318,15 +320,17 @@ internal fun MaintenanceContent(
                             stringResource(R.string.maintenance_device_diagnostics),
                             subtitle = stringResource(R.string.maintenance_device_diagnostics_subtitle),
                         ) { onOpenDiagnostics() }
-                        // B39-S2: the noise trap, for the next "shh" on a normal install: the same action as the player's More sheet.
-                        val noiseMark = rememberNoiseMarkState()
-                        val context = LocalContext.current
-                        MaintenanceAction(
-                            Icons.Rounded.GraphicEq,
-                            stringResource(R.string.noise_mark),
-                            subtitle = stringResource(R.string.noise_mark_supporting),
-                        ) { noiseMark.mark(context) }
-                        NoiseMarkDialog(noiseMark)
+                        // B39-S2 put the noise trap in every build; B86 took it out of the normal app: a debug build only, the same action as the player's More sheet.
+                        if (offersNoiseMark) {
+                            val noiseMark = rememberNoiseMarkState()
+                            val context = LocalContext.current
+                            MaintenanceAction(
+                                Icons.Rounded.GraphicEq,
+                                stringResource(R.string.noise_mark),
+                                subtitle = stringResource(R.string.noise_mark_supporting),
+                            ) { noiseMark.mark(context) }
+                            NoiseMarkDialog(noiseMark)
+                        }
                     }
                 }
 

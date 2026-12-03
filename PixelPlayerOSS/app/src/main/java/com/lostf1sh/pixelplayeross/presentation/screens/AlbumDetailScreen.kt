@@ -88,6 +88,7 @@ import com.lostf1sh.pixelplayeross.R
 import com.lostf1sh.pixelplayeross.data.model.Album
 import com.lostf1sh.pixelplayeross.presentation.components.ExpressiveScrollBar
 import com.lostf1sh.pixelplayeross.presentation.components.ScrollbarGutter
+import com.lostf1sh.pixelplayeross.presentation.components.subcomps.AlbumSongListStartPadding
 import com.lostf1sh.pixelplayeross.presentation.components.MiniPlayerHeight
 import com.lostf1sh.pixelplayeross.presentation.components.PlaylistBottomSheet
 import com.lostf1sh.pixelplayeross.presentation.components.SmartImage
@@ -352,7 +353,7 @@ fun AlbumDetailScreen(
                             },
                         contentPadding = PaddingValues(
                             top = minTopBarHeight + 8.dp,
-                            start = 16.dp,
+                            start = AlbumSongListStartPadding,
                             end = ScrollbarGutter.endMargin(16.dp),
                             bottom = fabBottomPadding + 80.dp
                         ),
@@ -402,6 +403,7 @@ fun AlbumDetailScreen(
                                     song = song,
                                     playback = playbackStates,
                                     showAlbumArt = false,
+                                    showTrackNumber = true,
                                     onMoreOptionsClick = {
                                         playerViewModel.selectSongForInfo(song)
                                         showSongInfoBottomSheet = true

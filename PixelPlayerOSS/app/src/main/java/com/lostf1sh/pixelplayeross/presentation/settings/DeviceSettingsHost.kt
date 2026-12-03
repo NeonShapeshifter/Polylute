@@ -81,7 +81,13 @@ fun DeviceSettingsHost(
                     }
             }
         }
-        if (activity != null) activity.beginTemporarySystemConfirmation(launch) else launch(true)
+        // Android's Wi-Fi / Bluetooth screens are another app's: while app pinning holds Polylute they are not opened, and the listener is told why.
+        openOtherAppScreenUnlessPinned(
+            pinned = activity?.isAppPinned() ?: mode.product.isAppPinned,
+            notify = { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() },
+        ) {
+            if (activity != null) activity.beginTemporarySystemConfirmation(launch) else launch(true)
+        }
     }
     val launchBluetoothEnableConfirmation = {
         val activity = context.findMainActivity()

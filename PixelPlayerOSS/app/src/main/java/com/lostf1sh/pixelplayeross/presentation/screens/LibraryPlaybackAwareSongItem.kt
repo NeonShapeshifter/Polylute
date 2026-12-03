@@ -66,6 +66,8 @@ internal fun LibraryPlaybackAwareSongItem(
     showMoreOptionsButton: Boolean = true,
     albumArtSize: Dp = 50.dp,
     showAlbumArt: Boolean = true,
+    /** B85: the album page's rows show the track number where the cover would be (see [EnhancedSongListItem]). */
+    showTrackNumber: Boolean = false,
     /** B32-Q2: the song Stats or a collection asked the Library to show: its row is raised for a few seconds, whatever is playing. */
     isLocated: Boolean = false,
     isSelected: Boolean = false,
@@ -91,6 +93,7 @@ internal fun LibraryPlaybackAwareSongItem(
         isLoading = false,
         albumArtSize = albumArtSize,
         showAlbumArt = showAlbumArt,
+        showTrackNumber = showTrackNumber,
         containerColorOverride = if (isLocated) Dap.panelRaised else null,
         isSelected = isSelected,
         selectionIndex = selectionIndex,

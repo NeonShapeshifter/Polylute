@@ -103,6 +103,17 @@ class DapSystemSurfaceCoordinatorTest {
     }
 
     @Test
+    fun `opening a system surface leaves Android app pinning in place`() = runTest {
+        val pinned = ActivityManager.LOCK_TASK_MODE_PINNED
+        val device = FakeDevice(lockState = pinned, isDeviceOwner = false)
+
+        // a pin is not "could not lift Lock Task": it is its own outcome, so the listener is told to unpin, and nothing is touched
+        assertThat(device.coordinator().open()).isEqualTo(SystemSurfaceOutcome.BLOCKED_BY_PIN)
+        assertThat(device.events).isEmpty()
+        assertThat(device.lockState).isEqualTo(pinned)
+    }
+
+    @Test
     fun `a surface that will not start after the lift goes back through the Maintenance exit`() = runTest {
         val device = FakeDevice(lockState = locked, surfaceStarts = false)
 

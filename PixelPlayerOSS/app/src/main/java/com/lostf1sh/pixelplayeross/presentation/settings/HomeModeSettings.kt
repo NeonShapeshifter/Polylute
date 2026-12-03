@@ -1,6 +1,7 @@
 package com.lostf1sh.pixelplayeross.presentation.settings
 
 import android.content.ComponentName
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -8,6 +9,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
@@ -51,6 +53,8 @@ data class HomeModeState(
     val pinning: PinningReadiness = PinningReadiness.UNKNOWN,
     /** The exact command for this build's package and receiver ([DedicatedGuide.command]). */
     val dpmCommand: String = "",
+    val batteryOptimizationsIgnored: Boolean = false,
+    @StringRes val manufacturerBatteryHelp: Int? = null,
 )
 
 /** The exact command that makes this build the device owner: shown, never run (B34). */
@@ -69,6 +73,8 @@ interface HomeModeActions {
     fun onPinNow()
     fun onUnpin()
     fun onOpenSecuritySettings()
+    fun onOpenBatterySettings()
+    fun onOpenManufacturerBatterySettings()
     fun onCopyDpmCommand()
     fun onReturnToDap()
     fun onReleaseDeviceOwner()
@@ -100,6 +106,7 @@ fun HomeModeScreen(
             Icons.Rounded.Home,
             R.string.home_mode_choose_home,
             subtitle = homeNowText(state.home),
+            enabled = !product.isAppPinned,
         ) {
             // lifting Lock Task and clearing the HOME policy is what the listener is asked about; the plain picker needs no question
             if (product.isDedicatedActive) confirming = HomeConfirmation.LEAVE_HOME else actions.onChooseHomeApp()
@@ -119,9 +126,13 @@ fun HomeModeScreen(
                 selected = product.requestedLevel,
                 onSelect = actions::onSelectLevel,
                 optionLabel = { labels.getValue(it) },
-                description = if (product.isDeviceOwner) stringResource(R.string.home_mode_locked_by_owner) else null,
+                description = when {
+                    product.isAppPinned -> stringResource(R.string.home_mode_unpin_first)
+                    product.isDeviceOwner -> stringResource(R.string.home_mode_locked_by_owner)
+                    else -> null
+                },
                 // a Device Owner stays Dedicated whatever is asked: the way down is giving up the role, below
-                enabled = !product.isDeviceOwner,
+                enabled = !product.isDeviceOwner && !product.isAppPinned,
             )
             DapNavRow(
                 label = stringResource(R.string.home_mode_actual),
@@ -130,14 +141,20 @@ fun HomeModeScreen(
                 description = if (product.level != product.requestedLevel) stringResource(R.string.home_mode_not_confirmed) else null,
             )
         }
+    }
+    if (product.isAppPinned) {
+        PinnedLevel(state, actions)
+    } else if (product.isPolyluteHome) {
         when (product.requestedLevel) {
-            ProductLevel.LAUNCHER -> SettingsSubsection(title = labels.getValue(ProductLevel.LAUNCHER)) {
+            ProductLevel.LAUNCHER -> SettingsSubsection(title = stringResource(R.string.home_mode_level_launcher)) {
                 Caption(stringResource(R.string.home_mode_launcher_body))
             }
             ProductLevel.PINNED -> PinnedLevel(state, actions)
             ProductLevel.DEDICATED -> DedicatedLevel(state, actions) { confirming = it }
         }
     }
+
+    PlaybackBatterySection(state, actions)
 
     confirming?.let { which ->
         val dismiss = { confirming = null }
@@ -180,7 +197,7 @@ fun HomeModeScreen(
 @Composable
 private fun PinnedLevel(state: HomeModeState, actions: HomeModeActions) {
     val product = state.product
-    val pinned = product.level == ProductLevel.PINNED
+    val pinned = product.isAppPinned
     SettingsSubsection(title = stringResource(R.string.home_mode_level_pinned)) {
         Caption(stringResource(R.string.home_mode_pinned_body))
         if (state.pinning == PinningReadiness.DISABLED_IN_SETTINGS && !pinned) {
@@ -203,6 +220,32 @@ private fun PinnedLevel(state: HomeModeState, actions: HomeModeActions) {
             )
         }
         Caption(stringResource(R.string.home_mode_unpin_how))
+    }
+}
+
+@Composable
+private fun PlaybackBatterySection(state: HomeModeState, actions: HomeModeActions) {
+    SettingsSubsection(title = stringResource(R.string.home_mode_background_playback)) {
+        if (state.product.isAppPinned) Caption(stringResource(R.string.home_mode_battery_unpin_first))
+        SystemRow(
+            Icons.Rounded.BatteryChargingFull,
+            R.string.home_mode_battery_optimization,
+            subtitle = stringResource(
+                if (state.batteryOptimizationsIgnored) R.string.home_mode_battery_exempt
+                else R.string.home_mode_battery_allow,
+            ),
+            enabled = !state.product.isAppPinned,
+            onClick = actions::onOpenBatterySettings,
+        )
+        state.manufacturerBatteryHelp?.let { help ->
+            SystemRow(
+                Icons.Rounded.BatteryChargingFull,
+                R.string.home_mode_manufacturer_battery_settings,
+                enabled = !state.product.isAppPinned,
+                onClick = actions::onOpenManufacturerBatterySettings,
+            )
+            Caption(stringResource(help))
+        }
     }
 }
 

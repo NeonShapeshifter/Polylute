@@ -82,13 +82,15 @@ class B32MaintenancePageTest {
         tools = MaintenanceToolsState(),
     )
 
-    private fun show(offersTestCrash: Boolean, pageState: MaintenanceState = state, developmentTools: Boolean = true,
+    /** [offersTestCrash] stands for the build (true: a debug build); B86: the noise mark is offered by the same builds, unless a test says otherwise. */
+    private fun show(offersTestCrash: Boolean, offersNoiseMark: Boolean = offersTestCrash, pageState: MaintenanceState = state, developmentTools: Boolean = true,
         loggingActions: com.lostf1sh.pixelplayeross.presentation.screens.DetailedLoggingActions? = null) = compose.setContent {
         DapTheme(baseTheme = DapBaseTheme.Graphite, accent = DapAccent.Sage) {
             MaintenanceContent(
                 state = pageState, toolsActions = tools, onSetOverride = { _: MaintenanceOverride, _: Boolean -> },
                 onClearAllOverrides = {}, onExit = { calls += "exit" }, onOpenDiagnostics = { calls += "diagnostics" },
                 offersTestCrash = offersTestCrash,
+                offersNoiseMark = offersNoiseMark,
                 developmentTools = developmentTools,
                 detailedLoggingActions = loggingActions,
             )
@@ -100,7 +102,7 @@ class B32MaintenancePageTest {
     }
 
     @Test
-    fun `release hides engineering panels and overrides but keeps the noise capture and maintenance tools`() {
+    fun `release hides engineering panels and overrides and the noise capture, and keeps the maintenance tools`() {
         val logging = object : com.lostf1sh.pixelplayeross.presentation.screens.DetailedLoggingActions {
             override fun setOn(on: Boolean) {}
             override fun setIncludeEverything(value: Boolean) {}
@@ -116,8 +118,10 @@ class B32MaintenancePageTest {
         compose.onAllNodesWithText(s(R.string.maintenance_section_track_identity)).assertCountEquals(0)
         compose.onAllNodesWithText(s(R.string.maintenance_section_metadata)).assertCountEquals(0)
         compose.onAllNodesWithText(s(R.string.maintenance_section_smart_collections)).assertCountEquals(0)
-        scrollTo(s(R.string.noise_mark))
-        compose.onNodeWithText(s(R.string.noise_mark)).assertExists()
+        // B86: "Mark noise now" is a debug build's; the release page has the device diagnostics, the detailed log and the regenerations
+        compose.onAllNodesWithText(s(R.string.noise_mark)).assertCountEquals(0)
+        compose.onAllNodesWithText(s(R.string.noise_mark_supporting)).assertCountEquals(0)
+        compose.onNodeWithText(s(R.string.maintenance_device_diagnostics)).assertExists()
         scrollTo(s(R.string.detailed_logging_title))
         compose.onNodeWithText(s(R.string.detailed_logging_title)).assertExists()
         scrollTo(s(R.string.setcat_force_palette_title))
@@ -176,6 +180,23 @@ class B32MaintenancePageTest {
         listOf(R.string.setcat_force_daily_mix_title, R.string.setcat_force_stats_title, R.string.setcat_force_palette_title)
             .forEach { compose.onAllNodesWithText(s(it))[0].assertExists() }
         compose.onAllNodesWithText(s(R.string.setcat_trigger_crash_title)).assertCountEquals(0)
+    }
+
+    @Test
+    fun `a debug build adds the noise mark row beside the device diagnostics`() {
+        show(offersTestCrash = true)
+        scrollTo(s(R.string.noise_mark))
+        compose.onNodeWithText(s(R.string.noise_mark)).assertExists()
+        compose.onNodeWithText(s(R.string.noise_mark_supporting)).assertExists()
+        compose.onNodeWithText(s(R.string.maintenance_device_diagnostics)).assertExists()
+    }
+
+    @Test
+    fun `the page asks the policy, which is the build's own answer`() {
+        // B86: the default of the page is NoiseMarkPolicy.offered(), so a release (BuildConfig.DEBUG false) draws no row whatever a test passes
+        assertEquals(com.lostf1sh.pixelplayeross.BuildConfig.DEBUG, com.lostf1sh.pixelplayeross.presentation.components.NoiseMarkPolicy.offered())
+        assertEquals(false, com.lostf1sh.pixelplayeross.presentation.components.NoiseMarkPolicy.offered(debugBuild = false))
+        assertEquals(true, com.lostf1sh.pixelplayeross.presentation.components.NoiseMarkPolicy.offered(debugBuild = true))
     }
 
     @Test

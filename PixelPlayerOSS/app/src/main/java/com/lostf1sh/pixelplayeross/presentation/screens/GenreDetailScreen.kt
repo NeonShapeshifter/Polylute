@@ -325,8 +325,11 @@ internal fun GenrePage(
     onOpenArtist: (Long) -> Unit = {},
     /** The top artists' pictures, by artist id. */
     artistImages: Map<Long, String?> = emptyMap(),
-    /** Default landing view. The alternate Artists and albums view is reachable from the menu. */
-    startOnAllSongs: Boolean = true,
+    /**
+     * The landing view: the overview (top artists and albums, then "All songs") by default (B85); `true` lands on the song list. A genre with
+     * no album and no artist to show has no overview worth landing on, so it lands on its songs whatever this says.
+     */
+    startOnAllSongs: Boolean = false,
     playback: LibraryPlaybackStates? = null,
     sourceRoute: String = Screen.GenreDetail.createRoute(state.genre?.id.orEmpty()),
     chosenIcon: Int? = null,
@@ -338,14 +341,18 @@ internal fun GenrePage(
     val playLabel = stringResource(R.string.presentation_batch_b_play_it)
     val shuffleLabel = stringResource(R.string.shortcut_shuffle_short)
     val showing = state.songs.isNotEmpty()
+    // The overview has something to draw only when the genre has an album or an artist (B85): loose songs alone land on the list.
+    val hasOverview = state.albums.isNotEmpty() || state.artists.isNotEmpty()
+    val songsView = showAllSongs || !hasOverview
     val genre = (state.genre ?: Genre(Genre.idFor(title), title)).copy(
         name = title,
         albumCoverUris = state.artwork,
     )
     val listState = rememberLazyListState()
     val pendingLocate by com.lostf1sh.pixelplayeross.presentation.viewmodel.SourceLocateRequests.request.collectAsStateWithLifecycle()
-    LaunchedEffect(pendingLocate?.token) { if (pendingLocate?.route == sourceRoute) showAllSongs = true }
-    val located = rememberSourceLocate(sourceRoute, listState, showAllSongs && !state.isLoadingSongs) { id ->
+    // Keyed by the genre too: the saved view restarts when the genre's id arrives, and a locate request still waiting must win over that restart.
+    LaunchedEffect(pendingLocate?.token, state.genre?.id) { if (pendingLocate?.route == sourceRoute) showAllSongs = true }
+    val located = rememberSourceLocate(sourceRoute, listState, songsView && !state.isLoadingSongs) { id ->
         state.songs.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { it + 1 + if (isUnknownGenre) 1 else 0 } ?: -1
     }
     val density = LocalDensity.current
@@ -415,7 +422,7 @@ internal fun GenrePage(
                             )
                         }
                     }
-                    if (!showAllSongs) {
+                    if (!songsView) {
                         genreOverviewItems(
                             state = state,
                             artistImages = artistImages,
@@ -456,7 +463,7 @@ internal fun GenrePage(
         Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
             GenreDisc(DapIconKind.More, stringResource(R.string.presentation_batch_b_more_options), { imageMenu = true })
             com.lostf1sh.pixelplayeross.ui.ds.DapMenu(expanded = imageMenu, onDismissRequest = { imageMenu = false }) {
-                if (showAllSongs && (state.albums.isNotEmpty() || state.artists.isNotEmpty())) {
+                if (showAllSongs && hasOverview) {
                     com.lostf1sh.pixelplayeross.ui.ds.DapMenuItem(
                         text = stringResource(R.string.genre_artists_and_albums),
                         onClick = {

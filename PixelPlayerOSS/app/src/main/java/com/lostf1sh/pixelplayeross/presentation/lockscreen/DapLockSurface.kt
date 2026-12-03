@@ -9,7 +9,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lostf1sh.pixelplayeross.data.preferences.ThemePreference
-import com.lostf1sh.pixelplayeross.presentation.screens.dapOutputSignalLine
+import com.lostf1sh.pixelplayeross.presentation.components.rememberDapBatteryState
+import com.lostf1sh.pixelplayeross.presentation.screens.dapOutputPrimaryLabel
+import com.lostf1sh.pixelplayeross.presentation.screens.dapOutputSecondaryLabel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.DeviceControlViewModel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlayerViewModel
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.StablePlayerState
@@ -60,14 +62,16 @@ fun DapLockSurface(
         }
         AlbumAccent.fromScheme(scheme, surface)
     }
-    // The signal path and battery the lock surface shows, read from the same state Settings shows them from. Only
-    // created while the surface can appear.
+    // The signal path comes from the same state Settings reads it from (the Device page's output name and route/format);
+    // the battery comes from the system's sticky battery broadcast (percent and charging), not from that state. Both are
+    // read only while the lock surface can appear.
     val device = if (enabled && dedicated) hiltViewModel<DeviceControlViewModel>() else null
     val deviceState = device?.uiState?.collectAsStateWithLifecycle()?.value
-    val outputLine = deviceState?.let { dapOutputSignalLine(it) }
+    val outputLine = deviceState?.let { dapOutputPrimaryLabel(it) }
+    val outputDetails = deviceState?.let { dapOutputSecondaryLabel(it) }?.takeUnless { it == outputLine }
     // B30: untouched also needs the DAC's own EQ known off or flat (`purityHolds`), not just the app leaving the PCM alone.
     val untouched = deviceState?.audio?.purityHolds == true
-    val battery = deviceState?.batteryPercent?.takeIf { it > 0 }
+    val battery = if (enabled && dedicated) rememberDapBatteryState() else null
     CompositionLocalProvider(LocalDapAccent provides (albumAccent ?: LocalDapAccent.current)) {
     DapLockScreenHost(
         state = playbackState,
@@ -82,8 +86,10 @@ fun DapLockSurface(
         onToggleShuffle = { playerViewModel.toggleShuffle() },
         onToggleRepeat = { playerViewModel.cycleRepeatMode() },
         outputLine = outputLine,
+        outputDetails = outputDetails,
         outputUntouched = untouched,
-        batteryPercent = battery,
+        batteryPercent = battery?.percent,
+        batteryCharging = battery?.charging == true,
         onSurfaceVisibleChange = onSurfaceVisibleChange,
         onRevealingChange = onRevealingChange,
         modifier = modifier,

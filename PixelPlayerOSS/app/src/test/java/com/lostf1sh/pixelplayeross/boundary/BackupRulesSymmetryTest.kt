@@ -15,7 +15,7 @@ import org.w3c.dom.Element
  */
 class BackupRulesSymmetryTest {
 
-    private val deviceLocal = listOf("maintenance_overrides.xml", "dap_containment.xml", "product_mode.xml")
+    private val deviceLocal = listOf("maintenance_overrides.xml", "dap_containment.xml", "product_mode.xml", "home_role_memory.xml")
 
     private fun excludedSharedPrefs(file: String, section: String? = null): Set<String> {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/xml/$file"))

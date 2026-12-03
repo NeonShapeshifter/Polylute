@@ -120,6 +120,7 @@
     <string name="presentation_batch_g_file_explorer_done">Hecho</string>
     <string name="presentation_batch_g_file_explorer_empty_folders">No hay subcarpetas aquí</string>
     <string name="presentation_batch_g_list_cd_more_for_title">Más opciones para %1$s</string>
+    <string name="album_track_number_cd">Pista %1$d</string>
     <string name="presentation_batch_g_list_cd_selected">Seleccionado</string>
     <string name="presentation_batch_g_list_song_artist_album">%1$s • %2$s</string>
     <string name="presentation_batch_g_no">No</string>

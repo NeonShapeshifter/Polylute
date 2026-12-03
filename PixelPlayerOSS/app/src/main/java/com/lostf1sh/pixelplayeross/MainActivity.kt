@@ -135,6 +135,7 @@ import com.lostf1sh.pixelplayeross.data.volume.OverrideConfirmationHost
 import com.lostf1sh.pixelplayeross.data.volume.SafetyOverridePolicy
 import com.lostf1sh.pixelplayeross.data.volume.SafetyVolumeController
 import com.lostf1sh.pixelplayeross.data.volume.ScreenOffOverridePolicy
+import com.lostf1sh.pixelplayeross.dap.admin.AppPinningPolicy
 import com.lostf1sh.pixelplayeross.dap.admin.DapDeviceOwnerController
 import com.lostf1sh.pixelplayeross.dap.admin.DapContainmentPolicy
 import com.lostf1sh.pixelplayeross.dap.admin.DapActivityInstancePolicy
@@ -160,6 +161,9 @@ import com.lostf1sh.pixelplayeross.dap.admin.DapReleaseOwnerCoordinator
 import com.lostf1sh.pixelplayeross.dap.admin.DapReleaseResult
 import com.lostf1sh.pixelplayeross.dap.admin.ModeLevelHost
 import com.lostf1sh.pixelplayeross.dap.lifecycle.DapRecoveryTrigger
+import com.lostf1sh.pixelplayeross.dap.lifecycle.HomeRoleKeeper
+import com.lostf1sh.pixelplayeross.dap.lifecycle.HomeRoleOpenAction
+import com.lostf1sh.pixelplayeross.dap.lifecycle.HomeRoleRequest
 import com.lostf1sh.pixelplayeross.data.service.player.DualPlayerEngine
 import com.lostf1sh.pixelplayeross.data.worker.SyncManager
 import com.lostf1sh.pixelplayeross.data.worker.SyncProgress
@@ -353,6 +357,17 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
     private val requestAllFilesAccessLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { _ ->
     }
 
+    /** B84: what Polylute remembers about its own home role, and the one ask an update owes ([HomeRoleKeeper]). */
+    private val homeRoleKeeper by lazy { HomeRoleKeeper(this) }
+
+    /**
+     * B84: Android's role dialog for HOME. Its answer is not read here: a "yes" shows as Polylute being home at the resume that follows (which
+     * puts the level back), and a "no" was already recorded as the ask for this update, so nothing asks again until the next one.
+     */
+    private val homeRoleRequestLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        Timber.tag("HomeRole").i("Role dialog answered: resultCode=%d", result.resultCode)
+    }
+
     private companion object {
         const val LANGUAGE_TAG = "AppLanguage"
         const val SYSTEM_BARS_TAG = "SystemBars"
@@ -372,7 +387,9 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
      * launcher is home (the home task's instance is of a type no other launch reuses); the leftover goes, unless it is the one in front.
      */
     private fun settleInstances(reason: String) {
-        val polyluteIsHome = runCatching { dapDeviceOwnerController.currentState().isPixelPlayerHome }.getOrDefault(false)
+        val ownerState = runCatching { dapDeviceOwnerController.currentState() }.getOrNull()
+        if (ownerState?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_PINNED) return
+        val polyluteIsHome = ownerState?.isPixelPlayerHome == true
         val leaving = DapActivityInstancePolicy.toFinish(liveInstances.map { it.instanceView() }, polyluteIsHome).map { it.key }.toSet()
         if (leaving.isEmpty()) return
         for (stale in liveInstances.filter { System.identityHashCode(it) in leaving }) {
@@ -924,16 +941,73 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
             state.isLockTaskPermitted,
         )
         restoreDeviceOwnerPolicy()
-        // B34: Polylute lost the home role while it holds an app pin: the pin ends with it (Dedicated ends through the policy, which
-        // re-asserts HOME or was cleared by the listener's own choice).
-        if (runCatching { productModeController.shouldReleasePin() }.getOrDefault(false)) releaseAppPinning()
+        updateHomeLaunchState(intent)
         ownerEpoch.intValue++
     }
 
     /** B34: a pin the listener confirms (or drops) in Android's own dialog moves window focus, not the activity's lifecycle. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) reconcileOwnerPolicyIfHomeChanged("windowFocus")
+        if (hasFocus) {
+            reconcileOwnerPolicyIfHomeChanged("windowFocus")
+            keepHomeRole("windowFocus", mayAsk = false)
+        }
+    }
+
+    /**
+     * B84: looks at Polylute's own home role (Launcher and Pinned only; a Device Owner is Dedicated's and is left alone) and does what
+     * [HomeRoleKeeper] says: remember the level while it is home, put it back when an update's loss is over, ask for the role once when
+     * an update took it. The ask is made only at a resume ([mayAsk]) and never while something deliberately holds the screen.
+     */
+    private fun keepHomeRole(reason: String, mayAsk: Boolean) {
+        val product = runCatching { productModeController.currentState() }.getOrNull() ?: return
+        val action = runCatching {
+            homeRoleKeeper.onOpen(
+                homeNow = product.isPolyluteHome,
+                isDeviceOwner = product.isDeviceOwner,
+                level = product.level,
+                mayAsk = mayAsk && resumedNow,
+                held = ownerPolicyIsHeldOff(),
+            )
+        }.onFailure { error -> Timber.tag("HomeRole").e(error, "Home role look failed (%s)", reason) }.getOrNull() ?: return
+        when (action) {
+            HomeRoleOpenAction.None -> Unit
+            HomeRoleOpenAction.AskForRole -> askForHomeRole()
+            is HomeRoleOpenAction.Restore -> restoreHomeLevel(action.level)
+        }
+    }
+
+    /** B84: Android's own dialog; the existing home picker only where the platform cannot show it. A refusal in the dialog is final. */
+    private fun askForHomeRole() {
+        val dialog = HomeRoleRequest.roleIntent(this)
+        val started = dialog != null && runCatching { homeRoleRequestLauncher.launch(dialog) }
+            .onFailure { error -> Timber.tag("HomeRole").w(error, "The role dialog could not start") }
+            .isSuccess
+        if (started) {
+            Timber.tag("HomeRole").i("Asked for the home role with Android's own dialog")
+            return
+        }
+        val picker = HomeRoleRequest.pickerIntent(this)
+        val pickerStarted = picker != null && runCatching { startActivity(picker) }
+            .onFailure { error -> Timber.tag("HomeRole").w(error, "The home picker could not start") }
+            .isSuccess
+        Timber.tag("HomeRole").i("Asked for the home role with the home picker: started=%s", pickerStarted)
+    }
+
+    /**
+     * B84: the role is back, by the dialog or by the listener's hand: the level they had is requested again. Launcher is the role itself.
+     * Pinned goes through its normal request, so Android shows its own pin confirmation (an update ends any pin: the process was replaced).
+     */
+    private fun restoreHomeLevel(level: ProductLevel) {
+        Timber.tag("HomeRole").i("Home role is back: restoring %s", level)
+        val state = runCatching { productModeController.requestLevel(level) }.getOrNull() ?: return
+        if (level == ProductLevel.PINNED) {
+            val readiness = AppPinningPolicy.readiness(
+                runCatching { Settings.System.getInt(contentResolver, AppPinningPolicy.SETTING_KEY) }.getOrNull(),
+            )
+            if (AppPinningPolicy.canRequest(readiness, state)) requestAppPinning()
+        }
+        ownerEpoch.intValue++
     }
 
     /**
@@ -977,15 +1051,20 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
      * released, with Device Owner's allowlist as the last resort ([DapMaintenanceEntryPolicy]).
      */
     fun enterAuthenticatedMaintenance(onResult: (Boolean) -> Unit) {
+        val lockState = dapDeviceOwnerController.lockTaskModeState()
+        val plan = DapMaintenanceEntryPolicy.plan(lockState)
+        if (plan == DapMaintenanceEntryPolicy.Plan.BLOCK_WHILE_PINNED) {
+            onResult(false)
+            return
+        }
         DapMaintenanceSession.begin()
         scheduleMaintenanceExpiry()
-        val lockState = dapDeviceOwnerController.lockTaskModeState()
         Timber.tag("DapContainment").i(
             "Maintenance entry: lockTask=%d dedicatedActive=%s",
             lockState,
             runCatching { productModeController.isDedicatedActive() }.getOrNull(),
         )
-        if (DapMaintenanceEntryPolicy.plan(lockState) == DapMaintenanceEntryPolicy.Plan.BEGIN_SESSION) {
+        if (plan == DapMaintenanceEntryPolicy.Plan.BEGIN_SESSION) {
             onResult(true)
             return
         }
@@ -1002,8 +1081,10 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
 
     /** Gets Lock Task to NONE: the activity's own request first, then Device Owner's allowlist. */
     private suspend fun releaseLockTaskForMaintenance(): Boolean {
+        val plan = DapMaintenanceEntryPolicy.plan(dapDeviceOwnerController.lockTaskModeState())
+        if (plan == DapMaintenanceEntryPolicy.Plan.BLOCK_WHILE_PINNED) return false
         val requested = runCatching {
-            if (dapDeviceOwnerController.lockTaskModeState() != ActivityManager.LOCK_TASK_MODE_NONE) {
+            if (plan == DapMaintenanceEntryPolicy.Plan.RELEASE_LOCK_TASK) {
                 DapLockTaskStateEvents.prepareForTransition()
                 stopLockTask()
             }
@@ -1356,14 +1437,18 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
      * Any return to MainActivity ends this narrow window and restores Lock Task in onResume.
      */
     fun beginTemporarySystemConfirmation(onResult: (Boolean) -> Unit) {
-        if (!productModeController.isDedicatedActive()) {
+        // Not Dedicated, or app pinning (the pin is the listener's: nothing here lifts or puts it back): the confirmation is a dialog inside
+        // this app's own task, so it can open as it is. Screens of other apps are refused while pinned by their callers, with a message.
+        if (!productModeController.isDedicatedActive() ||
+            dapDeviceOwnerController.lockTaskModeState() == ActivityManager.LOCK_TASK_MODE_PINNED
+        ) {
             onResult(true)
             return
         }
         DapTemporarySystemFlowSession.begin()
         lifecycleScope.launch {
             val requested = runCatching {
-                if (dapDeviceOwnerController.lockTaskModeState() != ActivityManager.LOCK_TASK_MODE_NONE) {
+                if (dapDeviceOwnerController.lockTaskModeState() == ActivityManager.LOCK_TASK_MODE_LOCKED) {
                     DapLockTaskStateEvents.prepareForTransition()
                     stopLockTask()
                 }
@@ -1380,6 +1465,10 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
             onResult(stopped)
         }
     }
+
+    /** Whether Android app pinning holds this app right now (read from Android, not from the product mode). */
+    fun isAppPinned(): Boolean =
+        runCatching { dapDeviceOwnerController.lockTaskModeState() == ActivityManager.LOCK_TASK_MODE_PINNED }.getOrDefault(false)
 
     fun finishTemporarySystemConfirmation() {
         DapTemporarySystemFlowSession.end()
@@ -1454,10 +1543,9 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
     }
 
     private fun updateHomeLaunchState(intent: Intent?) {
-        // B34: a home app swallows Back at its root at every level (a launcher that finished would be relaunched at once); App Mode does not.
-        homeRootBackGuard.isEnabled =
-            productModeController.currentState().level != null &&
-                intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)
+        val product = productModeController.currentState()
+        val launchedAsHome = intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)
+        homeRootBackGuard.isEnabled = product.isAppPinned || (product.level != null && launchedAsHome)
     }
 
     private fun handleUsbAudioAttachIntent(intent: Intent?) {
@@ -2298,6 +2386,7 @@ class MainActivity : ComponentActivity(), SystemSurfaceHost, ModeLevelHost {
         }
         settleHomeExit()
         reconcileOwnerPolicyIfHomeChanged("onResume")
+        keepHomeRole("onResume", mayAsk = true)
         dapDisplayMode.value = runCatching { productModeController.currentState().level != null }.getOrDefault(false)
         reconcileScreenTimeoutDrift("onResume")
         reconcileMaintenanceSessionOnResume()

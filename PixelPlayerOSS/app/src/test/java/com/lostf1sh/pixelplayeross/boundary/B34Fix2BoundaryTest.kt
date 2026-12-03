@@ -150,7 +150,9 @@ class B34Fix2BoundaryTest {
     @Test
     fun `the mode controller puts the recorded exit into every evidence it builds`() {
         val mode = codeOnly(source("dap/mode/ProductModeController.kt"))
-        assertThat(Regex("homeExitChosen = ownerState.isHomeExitChosen").findAll(mode).count()).isEqualTo(2)
+        assertThat(mode).contains("homeExitChosen = ownerState.isHomeExitChosen")
+        assertThat(Regex("homeExitChosen = ownerState.isHomeExitChosen").findAll(mode).count())
+            .isEqualTo(Regex("DedicatedProvisioningEvidence\\(").findAll(mode).count())
         val resolver = codeOnly(source("dap/mode/ProductMode.kt"))
         assertThat(resolver).contains("isDeviceOwner && !homeExitChosen")
     }

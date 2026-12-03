@@ -7,6 +7,7 @@ import android.util.Log
 import com.lostf1sh.pixelplayeross.dap.mode.ProductModeController
 import com.lostf1sh.pixelplayeross.dap.lifecycle.DapRecoveryTrigger
 import com.lostf1sh.pixelplayeross.dap.lifecycle.DapUpdateReturnPolicy
+import com.lostf1sh.pixelplayeross.dap.lifecycle.HomeRoleKeeper
 import com.lostf1sh.pixelplayeross.data.preferences.UserPreferencesRepository
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.ScreenTimeoutDriftGuard
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +37,9 @@ class DapPolicyRestoreReceiver : BroadcastReceiver() {
         }.onFailure { error ->
             Log.e(TAG, "Policy restore failed for ${intent.action}", error)
         }
+
+        // B84: an update that took the home role away from Polylute (Launcher or Pinned): the one notification, or the one ask on the next open
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) keepHomeRoleAfterUpdate(context)
 
         // FIX-2 (B11-fix): at boot, a screen timeout that something changed since the app wrote it is
         // put back on the appliance (never on a phone). The stored choice is in DataStore, so this
@@ -78,6 +82,36 @@ class DapPolicyRestoreReceiver : BroadcastReceiver() {
             // a start the platform refuses from the background is dropped without an exception: this line says it was asked, the screen says it worked
             .onSuccess { Timber.tag(TAG).i("Home activity start requested after the package was replaced") }
             .onFailure { error -> Timber.tag(TAG).w(error, "Home activity start refused after the package was replaced") }
+    }
+
+    /**
+     * B84: [HomeRoleKeeper] decides (see `HomeRoleRestorePolicy` for the rule and the cause). The broadcast is held open with `goAsync` for
+     * the few seconds the keeper may look again, off the main thread. Dedicated is never touched: a Device Owner's answer is
+     * [bringHomeBackAfterUpdate], which runs before this and is not changed.
+     */
+    private fun keepHomeRoleAfterUpdate(context: Context) {
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val appContext = context.applicationContext
+                val updateId = appContext.packageManager.getPackageInfo(appContext.packageName, 0).lastUpdateTime
+                val products = ProductModeController(appContext)
+                val owner = DapDeviceOwnerController(appContext)
+                val action = HomeRoleKeeper(appContext).afterUpdate(updateId, look = {
+                    val product = products.currentState()
+                    HomeRoleKeeper.UpdateLook(
+                        homeNow = product.isPolyluteHome,
+                        isDeviceOwner = product.isDeviceOwner,
+                        dedicatedExitChosen = owner.currentState().isHomeExitChosen,
+                    )
+                })
+                Timber.tag(TAG).i("Home role after the update: %s", action)
+            } catch (error: Exception) {
+                Timber.tag(TAG).e(error, "Home role check after the update failed")
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     private companion object {

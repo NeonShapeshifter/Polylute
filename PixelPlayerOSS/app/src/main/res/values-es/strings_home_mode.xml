@@ -62,4 +62,17 @@
     <string name="home_mode_leave_confirm_body">Polylute detiene el Lock Task y borra su política de inicio; luego Android muestra su selector de apps de inicio. Elige otro launcher; si cancelas, Polylute vuelve a bloquear.</string>
     <string name="maintenance_product_level">Nivel (confirmado por Android)</string>
     <string name="maintenance_product_level_app">Ninguno (Modo app)</string>
+    <string name="home_mode_unpin_first">Toca «Soltar ahora» antes de cambiar la app de inicio o el nivel DAP.</string>
+    <string name="home_mode_background_playback">Reproducción con la pantalla apagada</string>
+    <string name="home_mode_battery_optimization">Optimización de batería de Android</string>
+    <string name="home_mode_battery_exempt">Polylute está exenta de la optimización de batería de Android.</string>
+    <string name="home_mode_battery_allow">Si la música se corta al apagar la pantalla, busca Polylute y desactiva la optimización de batería para la app.</string>
+    <string name="home_mode_battery_unpin_first">Toca «Soltar ahora» para abrir los ajustes de batería.</string>
+    <string name="system_surface_unpin_first">Suelta Polylute primero para abrir los ajustes de Android: Inicio y modo DAP › Soltar ahora.</string>
+    <string name="home_mode_manufacturer_battery_settings">Ajustes de batería del dispositivo</string>
+    <string name="home_mode_honor_battery_help">En Batería, abre «Inicio de aplicaciones». Elige «Gestionar manualmente» para Polylute y activa Inicio automático, Inicio secundario y Ejecutar en segundo plano.</string>
+    <string name="home_mode_xiaomi_battery_help">En los ajustes de la app, abre «Ahorro de batería» y elige «Sin restricciones» para Polylute.</string>
+    <!-- B84: after an update took the home role (the one notification, on the existing quiet channel) -->
+    <string name="home_role_lost_title">Polylute ya no es tu app de inicio</string>
+    <string name="home_role_lost_text">La actualización lo restableció. Toca para elegirla de nuevo.</string>
 </resources>

@@ -62,4 +62,17 @@
     <string name="home_mode_leave_confirm_body">Polylute stoppar Lock Task och rensar sin hempolicy, sedan visar Android sitt val av hemapp. Välj en annan launcher; avbryter du låser Polylute igen.</string>
     <string name="maintenance_product_level">Nivå (bekräftad av Android)</string>
     <string name="maintenance_product_level_app">Ingen (appläge)</string>
+    <string name="home_mode_unpin_first">Tryck på Släpp nu innan du byter startapp eller DAP-nivå.</string>
+    <string name="home_mode_background_playback">Uppspelning med släckt skärm</string>
+    <string name="home_mode_battery_optimization">Androids batterioptimering</string>
+    <string name="home_mode_battery_exempt">Polylute är undantagen från Androids batterioptimering.</string>
+    <string name="home_mode_battery_allow">Om musiken stannar när skärmen släcks, leta upp Polylute och stäng av batterioptimeringen för appen.</string>
+    <string name="home_mode_battery_unpin_first">Tryck på Släpp nu för att öppna batteriinställningarna.</string>
+    <string name="system_surface_unpin_first">Släpp Polylute först för att öppna Androids inställningar: Hem och DAP-läge › Släpp nu.</string>
+    <string name="home_mode_manufacturer_battery_settings">Enhetens batteriinställningar</string>
+    <string name="home_mode_honor_battery_help">Öppna Appstart under Batteri. Välj Hantera manuellt för Polylute och aktivera Autostart, Sekundär start och Kör i bakgrunden.</string>
+    <string name="home_mode_xiaomi_battery_help">Öppna Batterisparläge i appinställningarna och välj Inga begränsningar för Polylute.</string>
+    <!-- B84: after an update took the home role (the one notification, on the existing quiet channel) -->
+    <string name="home_role_lost_title">Polylute är inte längre din startapp</string>
+    <string name="home_role_lost_text">Uppdateringen återställde den. Tryck för att välja den igen.</string>
 </resources>

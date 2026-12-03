@@ -24,6 +24,13 @@ project(libflacJNI C CXX)
 
 set(libflac_jni_root "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Apply the same relative source locations to the bundled libFLAC.
+add_compile_options(
+    "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=."
+    "-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=."
+    "-ffile-prefix-map=${ANDROID_NDK}=ndk"
+)
+
 # Build libflac.
 add_subdirectory("${libflac_jni_root}/libflac"
                  EXCLUDE_FROM_ALL)

@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import com.lostf1sh.pixelplayeross.R
 import com.lostf1sh.pixelplayeross.data.model.Song
+import com.lostf1sh.pixelplayeross.presentation.components.DapBatteryReadout
 import com.lostf1sh.pixelplayeross.presentation.components.SmartImage
 import com.lostf1sh.pixelplayeross.presentation.viewmodel.PlaybackProgressRates
 import com.lostf1sh.pixelplayeross.ui.ds.Dap
@@ -80,6 +82,7 @@ import com.lostf1sh.pixelplayeross.ui.ds.DapIcon
 import com.lostf1sh.pixelplayeross.ui.ds.DapIconKind
 import com.lostf1sh.pixelplayeross.ui.ds.DapMotion
 import com.lostf1sh.pixelplayeross.ui.ds.DapPlayDisc
+import com.lostf1sh.pixelplayeross.ui.ds.DapSizes
 import com.lostf1sh.pixelplayeross.ui.ds.DapSpacing
 import com.lostf1sh.pixelplayeross.ui.ds.DapType
 import kotlinx.coroutines.CoroutineScope
@@ -101,7 +104,7 @@ import timber.log.Timber
  * The cover on the lock surface spans the screen but for a thin [LockCoverInset] each side (owner 11-20: edge to edge looked odd; it was at most 280 dp inside the gutter, B58 7),
  * with slightly rounder corners than the surfaces, and never takes more height than the other blocks leave: 344 dp on the HONOR (360 x 805 dp).
  */
-private val LockCoverInset = 8.dp
+private val LockCoverInset = DapSpacing.Sm
 private val LockCoverRadius = 12.dp
 
 /** B58 7 (#77): the clock is the display token made smaller (64 sp before): it is read at a glance, and the cover is what the surface is for. */
@@ -110,6 +113,8 @@ private val LockClockStyle = DapType.Display.copy(fontSize = 44.sp, lineHeight =
 /** How far below the status bar the clock starts (48 dp before B58, 16 dp before 11-20), and the gaps above and below the cover (24/28 dp before 11-20). */
 private val LockClockTopGap = DapSpacing.Sm
 private val LockClockCoverGap = DapSpacing.Lg
+
+/** The gap between the cover and the title block: 20 dp as it was (not [DapSpacing.Gutter], which is the side margin and could change on its own). */
 private val LockCoverTextGap = 20.dp
 
 /** A bottom navigation inset at most this tall is a gesture handle: the footer may sit over it (owner 11-20: "Open app" lower). A taller one (three buttons) is kept clear. */
@@ -147,7 +152,7 @@ fun DapLockScreen(
     repeatMode: Int,
     currentPositionProvider: () -> Long,
     totalDuration: Long,
-    /** Where the sound is going: "SNOWSKY Melody · USB Direct · 24 bits · 48 kHz". */
+    /** The output name, for example "SNOWSKY Melody". */
     outputLine: String?,
     batteryPercent: Int?,
     onPrevious: () -> Unit,
@@ -160,6 +165,10 @@ fun DapLockScreen(
     /** The signal reaches the DAC untouched (the filled mark before the output line). */
     outputUntouched: Boolean = false,
     onRevealingChange: (Boolean) -> Unit = {},
+    /** The route and format, for example "USB Direct · 24 bits · 48 kHz". */
+    outputDetails: String? = null,
+    /** The battery is being charged: a bolt shows before the percent. */
+    batteryCharging: Boolean = false,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -277,17 +286,16 @@ fun DapLockScreen(
                     }
                 },
                 cover = { LockArtwork(song, isPlaying) },
-                middle = {
+                metadata = { NowPlayingText(song) },
+                controls = {
                     Column(Modifier.fillMaxWidth()) {
-                        NowPlayingText(song)
-                        Spacer(Modifier.height(DapSpacing.Lg + DapSpacing.Xs))
                         LockProgress(
                             isPlaying = isPlaying,
                             songId = song.id,
                             currentPositionProvider = currentPositionProvider,
                             totalDuration = totalDuration,
                         )
-                        Spacer(Modifier.height(DapSpacing.Lg))
+                        Spacer(Modifier.height(DapSpacing.Md))
                         LockTransportRow(
                             isPlaying = isPlaying,
                             isShuffleEnabled = isShuffleEnabled,
@@ -302,8 +310,8 @@ fun DapLockScreen(
                 },
                 bottom = {
                     Column(Modifier.fillMaxWidth()) {
-                        SignalReadout(outputLine = outputLine, untouched = outputUntouched, batteryPercent = batteryPercent)
-                        Spacer(Modifier.height(DapSpacing.Md))
+                        Spacer(Modifier.height(DapSpacing.Sm))
+                        LockReadouts(outputLine, outputDetails, outputUntouched, batteryPercent, batteryCharging)
                         DismissAffordance(onOpen = { leave(0f, false) })
                         Spacer(Modifier.height(DapSpacing.Xs))
                     }
@@ -399,13 +407,19 @@ internal const val LOCK_CLOCK_TAG = "lock_clock"
 internal const val LOCK_COVER_TAG = "lock_cover"
 
 /**
- * The surface's four blocks, stacked the way the design stacks them: the clock, the cover, the title and controls,
- * and, at the foot, the output line and the way out.
+ * The surface's four blocks, stacked the way the design stacks them: the clock, the cover, the title and artist, the
+ * controls (progress and transport row) and, at the foot, the output readouts and the way out.
  *
- * The cover gets what the other three leave (at most the screen width less [LockCoverInset] each side: it ignores the
+ * The cover gets what the other blocks leave (at most the screen width less [LockCoverInset] each side: it ignores the
  * [gutter] the other blocks keep), and whatever is still left goes **between the controls and the footer**, as in
- * the design, instead of floating around the cover. The three blocks are measured first, so a longer title or a larger
+ * the design, instead of floating around the cover. The blocks are measured first, so a longer title or a larger
  * font shrinks the cover, not the controls.
+ *
+ * Two title lines and the artist are always reserved ([metadataBudget]). The controls sit at the reserved position
+ * and never move between songs (owner 11-30: the surface is used without looking, so the buttons stay put); the
+ * text is aligned to the **bottom** of its room, so the artist stays the same distance above the progress line
+ * whatever the title length, and a short title leaves its spare room between the cover and the title. A font scale
+ * that makes the text taller than the budget grows the budget to the text.
  */
 @Composable
 private fun LockLayout(
@@ -413,14 +427,20 @@ private fun LockLayout(
     gutter: androidx.compose.ui.unit.Dp,
     top: @Composable () -> Unit,
     cover: @Composable () -> Unit,
-    middle: @Composable () -> Unit,
+    metadata: @Composable () -> Unit,
+    controls: @Composable () -> Unit,
     bottom: @Composable () -> Unit,
 ) {
+    val textMeasurer = rememberTextMeasurer(cacheSize = 2)
+    val metadataTextHeight = textMeasurer.measure("M\nM", DapType.Heading).size.height +
+        textMeasurer.measure("M", DapType.BodyLarge).size.height
+
     androidx.compose.ui.layout.Layout(
         content = {
             Box(Modifier.layoutId("top")) { top() }
             Box(Modifier.layoutId("cover").testTag(LOCK_COVER_TAG)) { cover() }
-            Box(Modifier.layoutId("middle")) { middle() }
+            Box(Modifier.layoutId("metadata")) { metadata() }
+            Box(Modifier.layoutId("controls")) { controls() }
             Box(Modifier.layoutId("bottom")) { bottom() }
         },
         modifier = modifier,
@@ -430,18 +450,24 @@ private fun LockLayout(
         val loose = constraints.copy(minWidth = 0, minHeight = 0, maxWidth = inner)
         fun byId(id: String) = measurables.first { it.layoutId == id }
         val topP = byId("top").measure(loose)
-        val middleP = byId("middle").measure(loose)
+        val metadataP = byId("metadata").measure(loose)
+        val controlsP = byId("controls").measure(loose)
         val bottomP = byId("bottom").measure(loose)
         val gapAbove = LockClockCoverGap.roundToPx()
         val gapBelow = LockCoverTextGap.roundToPx()
-        val room = constraints.maxHeight - topP.height - middleP.height - bottomP.height - gapAbove - gapBelow
+        val gapBeforeProgress = DapSpacing.Lg.roundToPx()
+        val metadataBudget = maxOf(metadataP.height, metadataTextHeight + 2.dp.roundToPx())
+        val room = constraints.maxHeight - topP.height - metadataBudget - controlsP.height - bottomP.height -
+            gapAbove - gapBelow - gapBeforeProgress
         val side = minOf(constraints.maxWidth - 2 * LockCoverInset.roundToPx(), room).coerceAtLeast(0)
         val coverP = byId("cover").measure(androidx.compose.ui.unit.Constraints.fixed(side, side))
         layout(constraints.maxWidth, constraints.maxHeight) {
             var y = 0
             topP.placeRelative(g, y); y += topP.height + gapAbove
             coverP.placeRelative((constraints.maxWidth - coverP.width) / 2, y); y += coverP.height + gapBelow
-            middleP.placeRelative(g, y)
+            // The text sits at the bottom of its reserved room; the controls sit under the room, wherever the text is.
+            metadataP.placeRelative(g, y + metadataBudget - metadataP.height)
+            controlsP.placeRelative(g, y + metadataBudget + gapBeforeProgress)
             bottomP.placeRelative(g, constraints.maxHeight - bottomP.height)
         }
     }
@@ -713,36 +739,37 @@ private fun LockTransportRow(
     }
 }
 
+internal const val LOCK_READOUTS_TAG = "lock-readouts"
+
 /**
- * The signal path and the battery, as one mono line at the foot of the surface (the one place the output line lives
- * besides Details and the Settings root).
+ * The output readouts at the foot of the surface: the output name and the battery on one line, and under the name
+ * the route and format ("USB Direct · 24 bits · 48 kHz"), indented to start under the name, not under its mark.
  *
- * It must fit at 360 dp, or end in an ellipsis: the line gives up width to the battery, never the other way round, and
- * it is never clipped mid-glyph.
+ * The name line gives up width to the battery, never the other way round: it ends in an ellipsis when it does not fit
+ * (at 360 dp a long DAC name does) and the battery stays whole. The details line has **no line limit**, by the
+ * owner's choice (11-30: "me gusta por ahora"): a long route or format wraps instead of being cut.
  */
 @Composable
-private fun SignalReadout(outputLine: String?, untouched: Boolean, batteryPercent: Int?) {
+private fun LockReadouts(outputLine: String?, outputDetails: String?, untouched: Boolean, batteryPercent: Int?, batteryCharging: Boolean) {
     if (outputLine == null && batteryPercent == null) return
-    val batteryTitle = stringResource(R.string.dap_battery_title)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (outputLine != null) {
-            DapOutputLine(
-                text = outputLine,
-                untouched = untouched,
-                modifier = Modifier.weight(1f),
-            )
-        } else {
-            Spacer(Modifier.weight(1f))
+
+    Column(Modifier.fillMaxWidth().testTag(LOCK_READOUTS_TAG)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(DapSpacing.Md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) {
+                outputLine?.let { DapOutputLine(text = it, untouched = untouched) }
+            }
+            batteryPercent?.let { DapBatteryReadout(it, charging = batteryCharging) }
         }
-        batteryPercent?.let { percent ->
-            val percentText = stringResource(R.string.lock_battery_percent, percent)
-            Spacer(Modifier.width(DapSpacing.Md))
+        if (outputDetails != null) {
             Text(
-                text = percentText,
+                text = outputDetails,
                 style = DapType.Readout,
                 color = Dap.secondaryText,
-                maxLines = 1,
-                modifier = Modifier.semantics { contentDescription = "$batteryTitle $percentText" },
+                modifier = Modifier.padding(start = DapSizes.StateMark + DapSpacing.Sm),
             )
         }
     }

@@ -8,9 +8,12 @@ Reads the artifact that ships (an AAB or an APK) and fails when it carries somet
   * an action of the debug bridge (`com.lostf1sh.pixelplayeross.debug.*`: every `SET_*` override, the DAC EQ write override, the probes), taken from
     `app/src/debug/AndroidManifest.xml` so a new action is covered without touching this file;
   * the text of a debug row: the test crash;
-  * (B39-S2) the opposite, for the one thing of the old debug bridge that a release is meant to have: "Mark noise now" (the row, in the More sheet and
-    in Maintenance) and the JNI name of the output's one-second summaries must be there. A release that lost them cannot capture the next "shh";
+  * (B86) "Mark noise now": its row, its dialog (the text of `noise_mark*` in the three languages) and the code that writes the file. B39-S2 had put
+    it in every build and required it here; B86 took it out of the release again, so the check is the opposite of what it was;
+  * the JNI names the native library binds by name (the output's one-second summaries, which the detailed log reads, and the DAC release reset)
+    must be there: a shrinker that renamed them would fail at the moment they are needed;
   * (B37) an `assets/` file that is not on the allowlist below: what the app reads, and what its libraries read;
+  * an absolute developer home-directory path in a native library's strings or debug information;
   * (B38) the old product name, `PixelPlayerOSS`, in any string the artifact carries (a channel name, a file name, a message). The credits
     say "PixelPlayer" without the "OSS" and stay; the package, the classes and the actions are spelled `pixelplayeross` or `PixelPlayer...`
     and are not the name.
@@ -32,7 +35,8 @@ import sys
 import zipfile
 
 # Debug classes that must stay out whether or not their source is at hand (the check below adds every class the debug source set declares).
-# B39-S2: the noise mark and its provider are not in this list any more: the mark moved to the main source set (`data/diagnostics/NoiseMark`),
+# B39-S2: the noise mark and its provider are not in this list: the mark moved to the main source set (`data/diagnostics/NoiseMark`, whose
+# stream-state half the detailed log still reads, so the class stays in a release under a name R8 chose; B86 looks for its text and code below),
 # the provider and the `DebugHooks` object it installed are gone, and the two old names stay here so that neither can come back unnoticed.
 DEBUG_CLASSES = (
     "dap/admin/DapDebugPolicyReceiver",
@@ -51,11 +55,18 @@ DEBUG_INSTRUMENTATION = (
     "session publication waited %d ms behind: %s",
 )
 
-# B39-S2: what a release must carry. R8 renames the class, so the proof is what it cannot rename: the row's text (a resource the shrinker keeps
-# only while code uses it) and the JNI name the native library binds the output's summaries to.
+# B86: what only the noise mark's code writes. `NoiseMark.mark` and `NoiseMark.compose` are called from the row's state, which `NoiseMarkPolicy`
+# makes unreachable in a release; when R8 removes them these strings go with them (the release keeps `gather` and the summaries, for the
+# detailed log, and none of these lines is in those).
+NOISE_MARK_CODE = (
+    "NOISE_MARK file=%s window=%ds seconds=%d",
+    "-- state at the mark --",
+    "NOISE MARK",
+)
+
+# What a release must carry. R8 renames the class, so the proof is what it cannot rename: the JNI names the native library binds by name.
 REQUIRED = (
-    ("noise mark row", "Mark noise now"),
-    ("noise mark native call", "nativeGetSecondSummaries"),
+    ("output summaries native call", "nativeGetSecondSummaries"),
     # B39-A7: the reset that gives a DAC back to Android is bound by name too; a shrinker that renamed it would fail at the moment of the release
     ("DAC release reset native call", "nativeUsbResetForRebind"),
 )
@@ -87,6 +98,15 @@ RETIRED_PRODUCER = (
 )
 
 DEBUG_NATIVE = ("B635_DEBUG_FAULT_INJECTION", "debug-rail", "debug-stuck", "debug-no-readings", "debug-plateau")
+
+NATIVE_HOME_PATH = re.compile(rb"/(?:home|Users)/[\w.-]+/|[A-Za-z]:\\Users\\[^\\\x00\r\n]+\\")
+
+def native_home_path_entries(path):
+    with zipfile.ZipFile(path) as archive:
+        return [
+            info.filename for info in archive.infolist()
+            if info.filename.endswith(".so") and NATIVE_HOME_PATH.search(archive.read(info))
+        ]
 
 def retired_producer_hits(path, candidates=RETIRED_PRODUCER):
     hits = []
@@ -129,6 +149,19 @@ def crash_texts(res_dir):
                 found.append(m.group(1).replace("\\'", "'").replace("&amp;", "&"))
     return found
 
+NOISE_MARK_STRINGS = ("noise_mark", "noise_mark_supporting", "noise_mark_failed", "noise_mark_done_title", "noise_mark_done_text", "noise_mark_share_chooser")
+
+def noise_mark_texts(res_dir):
+    """B86: the row's, the dialog's and the share sheet's text in the three languages, read from the resources so they cannot drift."""
+    found = []
+    for values in sorted(pathlib.Path(res_dir).glob("values*/strings_safety_volume.xml")):
+        text = values.read_text(encoding="utf-8")
+        for name in NOISE_MARK_STRINGS:
+            m = re.search(r'<string name="%s"[^>]*>(.*?)</string>' % name, text, re.S)
+            if m:
+                found.append(m.group(1).replace("\\'", "'").replace("&amp;", "&"))
+    return found
+
 def needles(debug_manifest, res_dir, debug_java=None):
     java = pathlib.Path(debug_java) if debug_java else pathlib.Path(debug_manifest).parent / "java"
     classes = sorted(set(DEBUG_CLASSES) | (set(debug_source_classes(java)) if java.is_dir() else set()))
@@ -137,6 +170,8 @@ def needles(debug_manifest, res_dir, debug_java=None):
     result += [("row text", text) for text in DEBUG_TEXT]
     result += [("development instrumentation", text) for text in DEBUG_INSTRUMENTATION]
     result += [("row text", text) for text in crash_texts(res_dir)]
+    result += [("noise mark text", text) for text in noise_mark_texts(res_dir)]
+    result += [("noise mark code", text) for text in NOISE_MARK_CODE]
     result += [("old product name", name) for name in OLD_PRODUCT_NAMES]
     return result
 
@@ -204,6 +239,10 @@ def main(argv):
     failed = False
     inspected_total = 0
     for path in args.files:
+        local_paths = native_home_path_entries(path)
+        for entry in local_paths:
+            print(f"  FAIL {entry}: a native library contains a developer home-directory path")
+        failed = failed or bool(local_paths)
         debug_native = retired_producer_hits(path, DEBUG_NATIVE)
         for entry, needle in debug_native:
             print(f"  FAIL {path}: debug fault trigger {needle} in {entry}")
@@ -231,7 +270,7 @@ def main(argv):
             print(f"  FAIL {path}: {kind} {needle!r} is missing from the release")
         failed = failed or bool(lost)
         if not lost:
-            print(f"  ok   the release has the noise mark ({len(REQUIRED)} things looked for)")
+            print(f"  ok   the release has the native calls it binds by name ({len(REQUIRED)} things looked for)")
         strays = unexpected_assets(path)
         for entry in strays:
             print(f"  FAIL {entry}: an asset nothing is known to read")

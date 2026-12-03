@@ -100,8 +100,7 @@ fun DapStatusLine(
  * The output line: where the sound is going, as one mono line with a mark in front.
  *
  * A filled mark means the signal reaches the DAC untouched; a hollow one means something processes it. Used only
- * where the output line lives (the DAP lock screen's footer): it ends in an ellipsis rather than being clipped, and
- * it gives up width to whatever sits beside it (the battery).
+ * in the DAP lock screen's footer. It ends in an ellipsis when the output name exceeds the available width.
  */
 @Composable
 fun DapOutputLine(

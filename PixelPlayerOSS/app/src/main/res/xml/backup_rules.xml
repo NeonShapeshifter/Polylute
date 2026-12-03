@@ -27,6 +27,8 @@
     <exclude domain="sharedpref" path="maintenance_overrides.xml"/>
     <exclude domain="sharedpref" path="dap_containment.xml"/>
     <exclude domain="sharedpref" path="product_mode.xml"/>
+    <!-- B84: which level this phone had as the home app, and the one ask owed after an update: this phone's, not a listener's -->
+    <exclude domain="sharedpref" path="home_role_memory.xml"/>
     <!-- B40-F7: the detailed log is this phone's, for the listener to send on purpose -->
     <exclude domain="sharedpref" path="detailed_logging.xml"/>
     <exclude domain="file" path="detailed-logs/"/>

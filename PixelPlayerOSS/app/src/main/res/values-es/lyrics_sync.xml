@@ -30,7 +30,7 @@
     <!-- B56 fase 3.4: cómo se ve la letra en el reproductor completo -->
     <string name="lyrics_mode_title">Letra en el reproductor</string>
     <string name="lyrics_mode_desc">Dónde se ve la letra mientras suena una canción.</string>
-    <string name="lyrics_mode_over_cover">Sobre la portada</string>
+    <string name="lyrics_mode_over_cover">Debajo de la portada</string>
     <string name="lyrics_mode_full_page">Página completa</string>
     <string name="lyrics_mode_over_cover_hint">Dos líneas bajo la portada y la página de letra</string>
     <string name="lyrics_mode_full_page_hint">Solo la página de letra</string>

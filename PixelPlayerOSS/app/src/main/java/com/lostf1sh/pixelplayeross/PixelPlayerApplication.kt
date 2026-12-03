@@ -16,6 +16,7 @@ import coil.ImageLoaderFactory
 import com.lostf1sh.pixelplayeross.dap.admin.DapDeviceOwnerController
 import com.lostf1sh.pixelplayeross.data.dac.DacProfileRepository
 import com.lostf1sh.pixelplayeross.data.startup.LegacyCloudDataCleanup
+import com.lostf1sh.pixelplayeross.data.startup.RetiredNoiseMarkCleanup
 import com.lostf1sh.pixelplayeross.data.preferences.UserPreferencesRepository
 import com.lostf1sh.pixelplayeross.data.volume.SafetyVolumeController
 import com.lostf1sh.pixelplayeross.data.headphones.DacHeadphoneAssociationController
@@ -184,6 +185,8 @@ class PixelPlayerApplication : Application(), ImageLoaderFactory, Configuration.
                 }
             AlbumArtUtils.migrateLegacyCacheLocation(this@PixelPlayerApplication)
             LegacyCloudDataCleanup.purge(this@PixelPlayerApplication)
+            // B86: the noise marks of 1.4.0-1.4.2 (a release cannot open them any more)
+            runCatching { RetiredNoiseMarkCleanup.purge(this@PixelPlayerApplication) }
             val savedLimit = runCatching {
                 userPreferencesRepository.get().albumArtCacheLimitMbFlow.first()
             }.getOrNull()

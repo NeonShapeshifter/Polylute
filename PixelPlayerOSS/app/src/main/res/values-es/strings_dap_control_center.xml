@@ -7,12 +7,7 @@
     <string name="dap_brightness_title">Brillo</string>
     <string name="dap_battery_title">Batería</string>
     <string name="dap_battery_charging">Cargando</string>
-    <string name="dap_battery_not_charging">Sin cargar</string>
-    <string name="dap_battery_plug_ac">Alimentación AC</string>
-    <string name="dap_battery_plug_usb">Alimentación USB</string>
-    <string name="dap_battery_plug_wireless">Carga inalámbrica</string>
-    <string name="dap_battery_plug_other">Alimentación externa</string>
-    <string name="dap_battery_plug_none">Usando batería</string>
+    <string name="dap_battery_readout_charging_description">%1$s %2$s, %3$s</string>
 
     <string name="dap_output_usb_direct">USB Direct</string>
     <string name="dap_output_bluetooth">Bluetooth</string>

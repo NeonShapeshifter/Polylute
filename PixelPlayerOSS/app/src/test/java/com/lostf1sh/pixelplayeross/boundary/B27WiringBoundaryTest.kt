@@ -105,9 +105,9 @@ class B27WiringBoundaryTest {
     // ── A5: the instruments are in debug builds only ───────────────────────────────────────────────
 
     @Test
-    fun `A5 the noise mark is in the main source set, so the release has it, and the debug source set has no copy of it or a provider for it`() {
+    fun `A5 the noise mark is in the main source set, and the debug source set has no copy of it or a provider for it`() {
         assertThat(File(main, "data/diagnostics/NoiseMark.kt").isFile).isTrue()
-        // B39-S2: the one thing of the debug bridge that moved to the release. Nothing of it is left behind in the debug source set.
+        // B39-S2 moved it to the main source set; B86 kept it there (the detailed log reads its stream state) and gated the rows. Nothing of it is left behind in the debug source set.
         for (name in listOf("NoiseMark.kt", "DebugHooksProvider.kt")) {
             val names = File(app, "debug").walkTopDown().filter { it.isFile }.map { it.name }.toList()
             assertThat(names).doesNotContain(name)
@@ -132,17 +132,18 @@ class B27WiringBoundaryTest {
     }
 
     @Test
-    fun `A5 the More menu and Maintenance offer the row in every build, the More menu only in Now Playing`() {
+    fun `A5 the More menu and Maintenance offer the row in a debug build only, the More menu only in Now Playing`() {
         val sheet = code(text(File(main, "presentation/components/SongInfoBottomSheet.kt")))
-        val guard = sheet.indexOf("if (onViewTrackDetails != null) {")
+        val guard = sheet.indexOf("if (onViewTrackDetails != null && NoiseMarkPolicy.offered()) {")
         val row = sheet.indexOf("R.string.noise_mark)")
         assertThat(guard).isAtLeast(0)
         assertThat(row).isGreaterThan(guard)
-        assertThat(sheet).doesNotContain("BuildConfig.DEBUG")
+        assertThat(sheet).doesNotContain("BuildConfig.DEBUG")   // B86: the policy is the only gate (ReleaseSurfaceTest pins the rest)
         assertThat(sheet).doesNotContain("DebugHooks")
         val maintenance = code(text(File(main, "presentation/screens/MaintenanceScreen.kt")))
         assertThat(maintenance).contains("stringResource(R.string.noise_mark)")
         assertThat(maintenance).contains("NoiseMarkDialog(noiseMark)")
+        assertThat(maintenance).contains("if (offersNoiseMark) {")
         // the debug receiver is the only caller outside the two rows, and it lives in the debug source set
         val callers = File(main, "").walkTopDown().filter { it.isFile && it.extension == "kt" }
             .filter { code(text(it)).contains("NoiseMark.mark(") || code(text(it)).contains("noiseMark.mark(") || code(text(it)).contains("nativeGetSecondSummaries") }

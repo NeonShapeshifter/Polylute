@@ -392,9 +392,9 @@ fun SongInfoBottomSheet(
                     )
                 }
 
-                // B27-A5 (N-07), in every build since B39-S2, and only in the Now Playing menu. "I heard noise just now": writes the last
-                // seconds of the USB output's summaries and the stream's state to a file and offers to share it (see NoiseMark).
-                if (onViewTrackDetails != null) {
+                // B27-A5 (N-07), in a debug build only (B86; it was in every build from B39-S2), and only in the Now Playing menu. "I heard noise
+                // just now": writes the last seconds of the USB output's summaries and the stream's state to a file and offers to share it (see NoiseMark).
+                if (onViewTrackDetails != null && NoiseMarkPolicy.offered()) {
                     Spacer(Modifier.height(DapSpacing.SectionGap))
 
                     val noiseMark = rememberNoiseMarkState()

@@ -231,6 +231,7 @@ internal class SystemSettingsActionsImpl(
         surfaces.openSystemSurface(intent) { outcome ->
             when (outcome) {
                 SystemSurfaceOutcome.OPENED -> Unit
+                SystemSurfaceOutcome.BLOCKED_BY_PIN -> notify(R.string.system_surface_unpin_first)
                 SystemSurfaceOutcome.NOT_LIFTED -> notify(R.string.maintenance_lock_task_exit_failed)
                 SystemSurfaceOutcome.NOT_STARTED -> notify(R.string.maintenance_not_available)
             }
@@ -278,14 +279,18 @@ internal class HomeModeActionsImpl(
     private val modeHost: ModeLevelHost?,
     private val openHomePicker: () -> Boolean,
     private val openSecuritySettings: () -> Boolean,
+    private val openBatterySettings: (manufacturer: Boolean) -> Unit,
     private val dpmCommand: String,
     private val copy: (String) -> Unit,
     private val notify: (Int) -> Unit,
+    /** B84: the listener opened the picker to choose another home app (on a phone: Launcher or App), so an update that follows is not a loss. */
+    private val homeExitChosen: () -> Unit = {},
 ) : HomeModeActions {
 
     override fun onChooseHomeApp() {
         val current = state()
         when {
+            current.isAppPinned -> notify(R.string.home_mode_unpin_first)
             // Lock Task and the persistent HOME policy stand in the way of Android's picker: lift and clear them first (what "Restaurar
             // HONOR Launcher" did, without naming a launcher), then show the picker. B34-fix2: the exit is recorded until the picker is over;
             // if the listener cancels it (or picks Polylute again) the next start or resume locks again, and if another launcher is picked
@@ -301,24 +306,20 @@ internal class HomeModeActionsImpl(
                 ) { outcome ->
                     when (outcome) {
                         SystemSurfaceOutcome.OPENED -> Unit
+                        SystemSurfaceOutcome.BLOCKED_BY_PIN -> notify(R.string.home_mode_unpin_first)
                         SystemSurfaceOutcome.NOT_LIFTED -> notify(R.string.maintenance_lock_task_exit_failed)
                         SystemSurfaceOutcome.NOT_STARTED -> notify(R.string.maintenance_not_available)
                     }
                 }
             }
-            // A pin blocks other apps' screens; choosing another home is the end of it
-            current.level == ProductLevel.PINNED -> {
-                modeHost?.releaseAppPinning()
-                if (!openHomePicker()) notify(R.string.maintenance_not_available)
-                refresh()
+            else -> {
+                if (openHomePicker()) homeExitChosen() else notify(R.string.maintenance_not_available)
             }
-            else -> if (!openHomePicker()) notify(R.string.maintenance_not_available)
         }
     }
 
     override fun onSelectLevel(level: ProductLevel) {
-        // leaving Pinned for another level lets go of the pin
-        if (level != ProductLevel.PINNED && state().level == ProductLevel.PINNED) modeHost?.releaseAppPinning()
+        if (state().isAppPinned) return
         requestLevel(level)
         refresh()
     }
@@ -330,12 +331,24 @@ internal class HomeModeActionsImpl(
     }
 
     override fun onUnpin() {
-        modeHost?.releaseAppPinning()
+        if (modeHost?.releaseAppPinning() != true) notify(R.string.home_mode_unpin_how)
         refresh()
     }
 
     override fun onOpenSecuritySettings() {
         if (!openSecuritySettings()) notify(R.string.maintenance_not_available)
+    }
+
+    override fun onOpenBatterySettings() = openPlaybackBatterySettings(manufacturer = false)
+
+    override fun onOpenManufacturerBatterySettings() = openPlaybackBatterySettings(manufacturer = true)
+
+    private fun openPlaybackBatterySettings(manufacturer: Boolean) {
+        if (state().isAppPinned) {
+            notify(R.string.home_mode_battery_unpin_first)
+            return
+        }
+        openBatterySettings(manufacturer)
     }
 
     override fun onCopyDpmCommand() {
