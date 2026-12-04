@@ -282,6 +282,12 @@ class MusicInfoService(
         val text = json.optString("text")
         val url = json.optString("pageUrl")
         if (text.isBlank() || !url.startsWith("https://")) return null
+        if (MusicInfoCache.isMusicBrainzDescription(hit.meta)) {
+            // B88: an editors' note saved by an older version. Not a description: drop it so the normal fetch (with its switches and
+            // cooldowns) asks Wikipedia; reading never asks the network by itself.
+            runCatching { cache.remove(MusicInfoCache.Kind.ABOUT, key) }
+            return null
+        }
         note(MusicInfoCache.Kind.ABOUT, key)
         return Description(text, json.optString("title"), url, json.optString("language"))
     }
@@ -315,10 +321,7 @@ class MusicInfoService(
                 AboutKind.GENRE -> null
             }
             val details = match?.let { brainz.entityDetails(kind.musicBrainz, it.id) }
-            MusicBrainzClient.annotation(details)?.takeIf { match != null }?.let { text ->
-                val description = Description(text, requireNotNull(match).name, "https://musicbrainz.org/${kind.musicBrainz}/${match.id}", "und")
-                return@attempt saveDescription(kind, name, artist, description)
-            }
+            // MusicBrainz only names the Wikidata item; its annotations are editors' notes, never a description.
             val qid = if (kind == AboutKind.GENRE) {
                 verifiedGenreItem(name, wanted)
             } else {

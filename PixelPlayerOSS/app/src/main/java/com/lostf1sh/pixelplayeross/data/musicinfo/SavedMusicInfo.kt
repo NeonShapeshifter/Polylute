@@ -10,7 +10,8 @@ class SavedMusicInfo internal constructor(
     private val pictures = entries.filter { it.kind != MusicInfoCache.Kind.ABOUT }.map { it.id }.toSet()
     private val descriptions = entries.filter { it.kind == MusicInfoCache.Kind.ABOUT }.mapNotNull { entry ->
         val json = entry.meta?.let { runCatching { JSONObject(it) }.getOrNull() }
-        if (json == null || json.optString("text").isBlank() || !json.optString("pageUrl").startsWith("https://")) {
+        if (json == null || json.optString("text").isBlank() || !json.optString("pageUrl").startsWith("https://") ||
+            MusicInfoCache.isMusicBrainzDescription(entry.meta)) {
             null
         } else {
             entry.id to json.optString("language")

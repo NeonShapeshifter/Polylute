@@ -42,7 +42,9 @@ class B43ManualInfoTest {
         if (failImage && url.host == "upload.wikimedia.org") throw IOException("offline")
         val body = when {
             url.encodedPath == "/ws/2/artist" -> """{"artists":[{"id":"a","name":"A","score":100}]}""".toByteArray()
-            url.encodedPath == "/ws/2/artist/a" -> """{"annotation":"Improved description","relations":[{"type":"image","url":{"resource":"https://commons.wikimedia.org/wiki/File:A.png"}}]}""".toByteArray()
+            url.encodedPath == "/ws/2/artist/a" -> """{"annotation":"Editors note","relations":[{"type":"image","url":{"resource":"https://commons.wikimedia.org/wiki/File:A.png"}},{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q1"}}]}""".toByteArray()
+            url.host == "www.wikidata.org" -> """{"entities":{"Q1":{"sitelinks":{"enwiki":{"title":"A"}}}}}""".toByteArray()
+            url.host == "en.wikipedia.org" -> """{"type":"standard","title":"A","extract":"Improved description","content_urls":{"desktop":{"page":"https://en.wikipedia.org/wiki/A"}}}""".toByteArray()
             url.host == "commons.wikimedia.org" -> """{"query":{"pages":{"1":{"imageinfo":[{"thumburl":"https://upload.wikimedia.org/a.png","descriptionurl":"https://commons.wikimedia.org/wiki/File:A.png"}]}}}}""".toByteArray()
             url.host == "upload.wikimedia.org" -> image
             else -> null

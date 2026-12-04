@@ -244,16 +244,15 @@ class MusicBrainzClient(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JSONObject>?): Boolean = size > 256
     }
 
-    /** MusicBrainz's own annotation and image relationships are checked before the Wikimedia fallback. */
+    /** MusicBrainz's own image and Wikidata relationships are checked before the Wikimedia fallback. Its annotations (editors' notes) are never asked for. */
     suspend fun entityDetails(kind: String, mbid: String): JSONObject? {
         val key = "$kind/$mbid"
         return detailsGate.request(key) {
             if (currentCoroutineContext()[MusicInfoRefresh] == null) synchronized(details) {
                 details[key]?.let { return@request it }
             }
-            val includes = if (kind == "genre") "url-rels" else "annotation+url-rels"
             val url = root.newBuilder().addPathSegment(kind).addPathSegment(mbid)
-                .addQueryParameter("inc", includes).addQueryParameter("fmt", "json").build()
+                .addQueryParameter("inc", "url-rels").addQueryParameter("fmt", "json").build()
             http.json(url)?.also { synchronized(details) { details[key] = it } }
         }
     }
@@ -275,12 +274,6 @@ class MusicBrainzClient(
     companion object {
         internal fun firstCreditedArtist(artist: String): String = with(com.lostf1sh.pixelplayeross.data.preferences.UserPreferencesRepository) {
             artist.splitArtistsByDelimiters(DEFAULT_ARTIST_DELIMITERS, DEFAULT_ARTIST_WORD_DELIMITERS).firstOrNull().orEmpty()
-        }
-
-        internal fun annotation(json: JSONObject?): String? {
-            val raw = json?.optJSONObject("annotation")?.optString("text")
-                ?: json?.opt("annotation")?.takeIf { it is String }?.toString()
-            return raw?.trim()?.takeIf { it.isNotBlank() }
         }
 
         internal fun imageRelation(json: JSONObject?): String? {

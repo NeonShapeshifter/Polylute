@@ -59,13 +59,18 @@ class MusicBrainzPrimaryTest {
         return MusicInfoService(MusicInfoCache(dir, { 0L }), MusicBrainzClient(http), CoverArtArchiveClient(http),
             WikidataClient(http), CommonsClient(http), WikipediaClient(http), { enabled }, { enabled }, { enabled }, { listOf("en") })
     }
-    @Test fun `MusicBrainz text is preferred and remains available offline without Wikipedia`() = runBlocking {
+    @Test fun `a MusicBrainz annotation is never the description, Wikipedia is, and it stays available offline`() = runBlocking<Unit> {
         val service = service()
-        assertThat(service.fetchAbout(AboutKind.ARTIST, "Fixture")?.text).isEqualTo(annotation)
+        val description = service.fetchAbout(AboutKind.ARTIST, "Fixture")!!
+        assertThat(description.text).isEqualTo("Wikipedia fallback")
+        assertThat(description.text).isNotEqualTo(annotation)
+        assertThat(description.pageUrl).isEqualTo("https://en.wikipedia.org/wiki/Fixture")
         val count = requests.size
-        assertThat(service.cachedAbout(AboutKind.ARTIST, "Fixture", null)?.pageUrl).isEqualTo("https://musicbrainz.org/artist/a-1")
+        assertThat(service.cachedAbout(AboutKind.ARTIST, "Fixture", null)?.pageUrl).isEqualTo("https://en.wikipedia.org/wiki/Fixture")
         assertThat(requests).hasSize(count)
-        assertThat(requests.none { "wikipedia.org" in it || "wikidata.org" in it }).isTrue()
+        // the entity is asked for its links only, never for editors' notes
+        assertThat(requests.filter { it.toHttpUrl().encodedPath == "/ws/2/artist/a-1" }.map { it.toHttpUrl().queryParameter("inc") }.distinct())
+            .containsExactly("url-rels")
     }
     @Test fun `MusicBrainz image is preferred and no Wikimedia image lookup is made`() = runBlocking {
         val photo = service().fetchArtistPhoto("Fixture")!!

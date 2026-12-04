@@ -174,7 +174,6 @@
     <string name="info_seconds">%1$d s</string>
     <string name="info_minutes">%1$d min</string>
     <string name="info_scope_counts">%1$s · %2$s · %3$s</string>
-    <string name="music_info_source_musicbrainz">De MusicBrainz · CC0</string>
     <string name="music_info_from_source">De %1$s</string>
     <string name="info_deleting_all">Borrando información descargada…</string>
     <string name="info_undone">Se deshizo la acción</string>

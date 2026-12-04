@@ -161,7 +161,6 @@ class B52StringsContractTest {
         "info_minutes",
         "setcat_music_info_deleted",
         "info_scope_counts",
-        "music_info_source_musicbrainz",
         "music_info_from_source",
         "info_deleting_all",
         "info_undone", "info_new_count", "info_available_count", "info_remaining_count", "info_albums_count", "info_songs_count", "info_saved_count")

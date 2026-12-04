@@ -8,17 +8,17 @@ import org.junit.Test
 class B43VersionTest {
     @Test fun `the next release has its own version and user changelog`() {
         val properties = Properties().apply { File("../gradle.properties").inputStream().use { load(it) } }
-        assertThat(properties.getProperty("APP_VERSION_NAME")).isEqualTo("1.4.3")
-        assertThat(properties.getProperty("APP_VERSION_CODE")).isEqualTo("15")
+        assertThat(properties.getProperty("APP_VERSION_NAME")).isEqualTo("1.4.4")
+        assertThat(properties.getProperty("APP_VERSION_CODE")).isEqualTo("16")
         val changelog = File("../CHANGELOG.md").readText()
         val headings = Regex("(?m)^## (.+)$").findAll(changelog).map { it.groupValues[1] }.toList()
-        assertThat(headings.take(2)).containsExactly("1.4.3", "1.4.2").inOrder()
+        assertThat(headings.take(2)).containsExactly("1.4.4", "1.4.3").inOrder()
         assertThat(changelog.substringAfter("## 1.2.0").substringBefore("## 1.1.1"))
             .contains("Purity has one playback path")
         val build = File("build.gradle.kts").readText()
-        assertThat(build).contains("toInt() ?: 15")
-        assertThat(build).contains("?: \"1.4.3\"")
-        assertThat(File("../fastlane/metadata/android/en-US/changelogs/15.txt").isFile).isTrue()
-        assertThat(File("../fastlane/metadata/android/en-US/changelogs/15.txt").readText().length).isAtMost(500)
+        assertThat(build).contains("toInt() ?: 16")
+        assertThat(build).contains("?: \"1.4.4\"")
+        assertThat(File("../fastlane/metadata/android/en-US/changelogs/16.txt").isFile).isTrue()
+        assertThat(File("../fastlane/metadata/android/en-US/changelogs/16.txt").readText().length).isAtMost(500)
     }
 }

@@ -86,6 +86,8 @@ class MusicInfoRepository @Inject constructor(
                 cache.dropMissingMarks()
                 marker.writeText("done")
             }
+            // B88: local only, no request; the normal download rules fetch the Wikipedia text again where it is wanted
+            runCatching { cache.dropMusicBrainzDescriptions() }
             repairBrokenImagesOnce()
         } finally {
             startupRepairGate.unlock()

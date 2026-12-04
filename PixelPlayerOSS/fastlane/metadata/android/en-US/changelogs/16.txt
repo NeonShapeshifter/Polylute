@@ -1,0 +1,1 @@
+Artist and album descriptions now use Wikipedia summaries. The update clears old MusicBrainz editor notes from the description cache. The privacy policy clarifies when Polylute uses Android's device-admin permission to turn off its own lock screen.

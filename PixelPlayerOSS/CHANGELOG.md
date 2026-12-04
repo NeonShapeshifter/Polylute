@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.4
+
+- **Music information.** Artist and album pages use Wikipedia summaries. The update clears old descriptions that came from MusicBrainz editor notes.
+- **Privacy documentation.** Clarified when Polylute uses Android's device-admin permission to turn off its own lock screen.
+
 ## 1.4.3
 
 - **Home app and screen pinning.** If an update removes Polylute as the home app, Polylute offers to restore it and return to your previous mode. Settings that need another app now explain when you need to unpin first.

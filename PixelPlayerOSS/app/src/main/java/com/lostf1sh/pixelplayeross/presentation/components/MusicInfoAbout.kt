@@ -53,9 +53,7 @@ fun MusicInfoAbout(state: MusicInfoAboutState, modifier: Modifier = Modifier, mo
                 style = DapType.Body.copy(fontSize = 15.sp, lineHeight = 23.sp), color = Dap.primaryText,
                 maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val source = if (description.pageUrl.contains("musicbrainz.org")) stringResource(R.string.music_info_source_musicbrainz)
-                    else stringResource(R.string.music_info_source_line, "CC BY-SA 4.0")
-                Text(source, Modifier.weight(1f), style = DapType.Note.copy(lineHeight = 17.sp), color = Dap.secondaryText)
+                Text(stringResource(R.string.music_info_source_line, "CC BY-SA 4.0"), Modifier.weight(1f), style = DapType.Note.copy(lineHeight = 17.sp), color = Dap.secondaryText)
                 InfoTextAction(toggle, { expanded = !expanded })
             }
         }
@@ -79,10 +77,9 @@ internal fun MusicInfoCredits(state: MusicInfoAboutState, onClose: () -> Unit, m
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     state.description?.let { description ->
                         CreditGroup(stringResource(R.string.credits_group_text)) {
-                            val brainz = description.pageUrl.contains("musicbrainz.org")
-                            Text(if(brainz) "MusicBrainz" else stringResource(R.string.music_info_from_wikipedia), style = DapType.Button, color = Dap.primaryText)
+                            Text(stringResource(R.string.music_info_from_wikipedia), style = DapType.Button, color = Dap.primaryText)
                             CreditUrl(description.pageUrl)
-                            Text(if(brainz) "CC0" else stringResource(R.string.music_info_text_license), style = DapType.Body, color = Dap.secondaryText)
+                            Text(stringResource(R.string.music_info_text_license), style = DapType.Body, color = Dap.secondaryText)
                         }
                     }
                     state.photo?.let { photo ->

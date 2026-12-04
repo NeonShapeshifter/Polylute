@@ -62,10 +62,7 @@ internal class MusicInfoDiscoveryRemote(
             AboutKind.GENRE -> return null
         }
         val details = match?.let { brainz.entityDetails(kind.musicBrainz, it.id) }
-        val annotation = MusicBrainzClient.annotation(details)
-        if (match != null && !annotation.isNullOrBlank()) {
-            return description(Description(annotation, match.name, "https://musicbrainz.org/${kind.musicBrainz}/${match.id}", "und"))
-        }
+        // MusicBrainz is only asked which Wikidata item this is. Its annotations are notes between its own editors, not descriptions.
         val qid = MusicBrainzClient.parseWikidataRelation(details)
             ?: wikidata.findMusicItem(name, artist.takeIf { kind == AboutKind.ALBUM }) ?: return null
         val wanted = languages().distinct()

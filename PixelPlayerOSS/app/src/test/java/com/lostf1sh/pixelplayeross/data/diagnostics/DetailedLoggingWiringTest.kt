@@ -81,7 +81,7 @@ class DetailedLoggingWiringTest {
         assertThat(privacy).contains("30 minutes")
         assertThat(privacy).contains("Include song titles and file paths")
         assertThat(privacy).contains("The app never sends it")
-        assertThat(privacy).contains("This page describes version 1.4.3.")
+        assertThat(privacy).contains("This page describes version 1.4.4.")
     }
 
     @Test

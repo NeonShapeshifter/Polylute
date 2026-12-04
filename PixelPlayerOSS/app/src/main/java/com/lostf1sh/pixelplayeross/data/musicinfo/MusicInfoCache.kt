@@ -87,7 +87,8 @@ class MusicInfoCache(
         load()
         index.values.filter { entry ->
             entry.missingUntilMs == 0L &&
-                (entry.kind == Kind.ABOUT || entry.file?.let { File(dir, it).isFile } == true)
+                (entry.kind == Kind.ABOUT && !isMusicBrainzDescription(entry.meta) ||
+                    entry.kind != Kind.ABOUT && entry.file?.let { File(dir, it).isFile } == true)
         }.map { SavedEntry(it.name, it.kind, it.meta, it.bytes) }
     }
 
@@ -158,6 +159,20 @@ class MusicInfoCache(
             index.values.filter { it.missingUntilMs > 0 }.minByOrNull { it.lastAccessMs }?.let { index.remove(it.name) } ?: break
         }
         save()
+    }
+
+    /**
+     * B88: descriptions are stored here, as text in the index (`kind` ABOUT, `meta` = JSON with text/title/pageUrl/language). Versions before
+     * 1.4.4 also saved MusicBrainz annotations (editors' notes, saved with a `https://musicbrainz.org/...` page URL) as descriptions. They are
+     * not descriptions: this removes them, locally and without asking the network. Wikipedia texts and everything else stay.
+     */
+    fun dropMusicBrainzDescriptions(): Int = synchronized(lock) {
+        load()
+        val bad = index.values.filter { it.kind == Kind.ABOUT && isMusicBrainzDescription(it.meta) }
+        if (bad.isEmpty()) return@synchronized 0
+        bad.forEach { index.remove(it.name) }
+        try { save() } catch (error: Exception) { bad.forEach { index[it.name] = it }; throw error }
+        bad.size
     }
 
     /** Old failures and real absences were indistinguishable. Drop those marks once at startup. */
@@ -249,6 +264,14 @@ class MusicInfoCache(
         /** A lookup that found nothing is not repeated for this long. */
         const val MISSING_TTL_MS = 30L * 24 * 60 * 60 * 1000
         private const val MAX_MISSING_MARKS = 3_000
+
+        /** Whether the saved description in [meta] came from MusicBrainz (its saved source URL is on musicbrainz.org): not a description. */
+        internal fun isMusicBrainzDescription(meta: String?): Boolean {
+            if (meta.isNullOrEmpty()) return false
+            val url = runCatching { JSONObject(meta).optString("pageUrl") }.getOrDefault("")
+            val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()?.lowercase() ?: return false
+            return host == "musicbrainz.org" || host.endsWith(".musicbrainz.org")
+        }
 
         internal fun savedEntryId(kind: Kind, key: String): String =
             kind.prefix + "_" + sha1(key.trim().lowercase())

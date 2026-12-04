@@ -124,8 +124,8 @@ android {
         minSdk = 29
         targetSdk = 37
         // Override the values in gradle.properties with -PAPP_VERSION_CODE or -PAPP_VERSION_NAME.
-        versionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toInt() ?: 15
-        versionName = (project.findProperty("APP_VERSION_NAME") as? String) ?: "1.4.3"
+        versionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toInt() ?: 16
+        versionName = (project.findProperty("APP_VERSION_NAME") as? String) ?: "1.4.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

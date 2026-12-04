@@ -2,7 +2,7 @@
 
 Polylute plays the music stored on your device. It has no accounts, no ads, no analytics and no crash-reporting service. It has no server of its own and never contacts one.
 
-This page describes version 1.4.3.
+This page describes version 1.4.4.
 
 ## What is stored, and where
 
@@ -51,7 +51,7 @@ Polylute makes no network request unless you turn on one of the features marked 
 - The music-info requests are made one at a time, at most one a second, as MusicBrainz asks; all of them carry the project-address User-Agent above, because MusicBrainz and Wikimedia ask clients to be reachable. A switch that is off sends nothing automatically for that kind. An explicit offline-download selection permits a one-shot download without changing that switch. What was downloaded stays on the phone, until you delete it; there is no app-defined total storage cap.
 - Finding music info and downloading selected items require unmetered Wi-Fi. LRCLIB calls share a 500 ms minimum interval (at most two requests per second), and rate-limit responses postpone subsequent requests. MusicBrainz requests are at least 1.1 seconds apart.
 - Offline preparation uses one target per song for lyrics, per artist for photos, and per artist/album for descriptions. Two content queues may run concurrently, sharing MusicBrainz artist lookups; the music-info request limit above still applies. Available results include content already stored on the phone.
-- Pictures and descriptions keep their origin and available credit/licence metadata. Information opens a local credits dialog; artist and album pages keep the credits in the app. The Wikipedia credit on a genre page opens its source article when you tap it. MusicBrainz annotations and image relationships are checked first; Wikidata/Wikipedia/Commons remain fallbacks.
+- Pictures and descriptions keep their source and available credit and licence details. Artist and album pages offer a local credits dialog. On a genre page, tapping the Wikipedia credit opens the source article. Descriptions come from Wikipedia. MusicBrainz helps identify the artist or album and may provide a link to Wikidata. For artist photos, Polylute checks MusicBrainz's image relationships before looking in Wikidata and Wikimedia Commons.
 - Deezer is no longer used. Version 1.0.0's switch "Artist artwork from Deezer" is gone, its client and its requests are removed from the app, and the picture addresses it had stored in the library are cleared the first time this version starts, so no picture is loaded from Deezer's servers. The new switches start off whatever the old one was.
 - Music is played from files on the device. There is no feature that streams music from a server.
 
@@ -76,7 +76,7 @@ As Device Owner, Polylute does these things and no others:
 - It turns the system lock screen off, and uses its own lock screen, while Dedicated mode and the app's lock-screen setting are on. It does this only if the phone has no PIN, pattern or password. With a real credential, Android's lock screen stays.
 - It turns Wi-Fi and Bluetooth on or off when you ask on its Device settings page.
 
-It does not wipe the phone, restrict users, hide or suspend other apps, read other apps' data, or log anything about the phone. It asks for no legacy device-admin policies. It has no server to be managed from.
+It does not wipe the phone, restrict users, hide or suspend other apps, read other apps' data, or log anything about the phone. It declares one legacy device-admin policy, force-lock, and uses it for one thing: turning the screen off (Android's lock-now call) after 30 seconds without a touch on its own lock screen, and only while Polylute is an active device administrator. It asks for no other device-admin policy. It has no server to be managed from.
 
 You can give the role up at any time: Settings, Home and DAP mode, Stop being the device owner. No reset is needed.
 
